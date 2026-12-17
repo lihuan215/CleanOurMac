@@ -15,8 +15,13 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VERSION="${1:-${VERSION:-}}"
 BUILD="${2:-${BUILD:-}}"
+# 未显式传入构建号时，从 project.yml 的 CURRENT_PROJECT_VERSION 读取，保证 Sparkle 版本号单调递增
+if [[ -z "$BUILD" && -f "$ROOT/project.yml" ]]; then
+    BUILD="$(sed -n 's/^[[:space:]]*CURRENT_PROJECT_VERSION:[[:space:]]*"\{0,1\}\([0-9][0-9]*\)"\{0,1\}[[:space:]]*$/\1/p' "$ROOT/project.yml" | head -1)"
+fi
 if [[ -z "$VERSION" || -z "$BUILD" ]]; then
-    echo "用法：FEED_URL=... TEAM_ID=... NOTARY_PROFILE=... ./scripts/release.sh <版本号> <构建号>" >&2
+    echo "用法：FEED_URL=... TEAM_ID=... NOTARY_PROFILE=... ./scripts/release.sh <版本号> [构建号]" >&2
+    echo "（省略构建号时使用 project.yml 中的 CURRENT_PROJECT_VERSION）" >&2
     exit 1
 fi
 

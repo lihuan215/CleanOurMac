@@ -28,8 +28,10 @@
 
 1. `brew install xcodegen` 并 `xcodegen generate`
 2. 下载 Sparkle 2.11.0 工具、写入 EdDSA 私钥
-3. 以 ad-hoc 签名构建并生成 `dist/CleanOurMac-<version>.dmg` 与 `dist/appcast.xml`
+3. 以 ad-hoc 签名构建并生成 `dist/CleanOurMac-<version>.dmg` 与 `dist/appcast.xml`（构建号取自 `project.yml` 的 `CURRENT_PROJECT_VERSION`，需随版本单调递增）
 4. 创建 GitHub Release 并上传 DMG 与 `appcast.xml`
+
+> 说明：workflow 使用 `macos-15-intel` runner，避开 GitHub arm64 macOS runner 的容量排队；构建产物仍为 Universal（arm64 + x86_64）。发布前请确认 `project.yml` 的 `MARKETING_VERSION` 与 `CURRENT_PROJECT_VERSION` 已递增，否则 Sparkle 不会向旧版本推送更新。
 
 发布步骤：
 
