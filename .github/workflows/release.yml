@@ -56,5 +56,17 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           VERSION="${TAG#v}"
-          gh release create "$TAG" "dist/CleanOurMac-${VERSION}.dmg" dist/appcast.xml \
-            --title "CleanOurMac ${VERSION}" --generate-notes
+          NOTES_FILE="$RUNNER_TEMP/release-notes.md"
+          awk -v ver="$VERSION" '
+            index($0, "## [" ver "]") == 1 { found=1; print; next }
+            found && index($0, "## [") == 1 { exit }
+            found { print }
+          ' CHANGELOG.md > "$NOTES_FILE"
+          if [ -s "$NOTES_FILE" ]; then
+            gh release create "$TAG" "dist/CleanOurMac-${VERSION}.dmg" dist/appcast.xml \
+              --title "CleanOurMac ${VERSION}" --notes-file "$NOTES_FILE"
+          else
+            echo "CHANGELOG.md 中未找到 ${VERSION} 的更新日志，改用自动生成说明" >&2
+            gh release create "$TAG" "dist/CleanOurMac-${VERSION}.dmg" dist/appcast.xml \
+              --title "CleanOurMac ${VERSION}" --generate-notes
+          fi
