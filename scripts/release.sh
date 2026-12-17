@@ -74,10 +74,20 @@ XCODE_ARGS=(
     CODE_SIGN_IDENTITY="$SIGN_IDENTITY"
     DEVELOPMENT_TEAM="$TEAM_ID"
     ENABLE_HARDENED_RUNTIME=YES
+    # 发布包固定为 Universal（Apple Silicon + Intel），不受构建机架构影响
+    ARCHS="arm64 x86_64"
+    ONLY_ACTIVE_ARCH=NO
 )
 xcodebuild "${XCODE_ARGS[@]}" archive | tail -5
 
 [[ -d "$APP" ]] || { echo "归档产物中找不到 App：$APP" >&2; exit 1; }
+
+echo "==> 校验处理器架构"
+FOUND_ARCHS="$(lipo -archs "$APP/Contents/MacOS/CleanOurMac")"
+case "$FOUND_ARCHS" in
+    *arm64*x86_64*|*x86_64*arm64*) echo "    Universal: $FOUND_ARCHS" ;;
+    *) echo "发布包必须同时包含 arm64 与 x86_64，实际为：$FOUND_ARCHS" >&2; exit 1 ;;
+esac
 
 echo "==> 校验 App 签名"
 codesign --verify --deep --strict --verbose=2 "$APP"
