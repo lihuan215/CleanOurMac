@@ -106,7 +106,7 @@ struct RuleResult: Identifiable {
 
 // MARK: - 安全规则扫描缓存
 
-/// 概览、智能扫描、菜单栏快速清理共用的安全规则体检缓存，避免同一轮操作重复遍历磁盘
+/// 概览、智能扫描、计划快速清理共用的安全规则体检缓存，避免同一轮操作重复遍历磁盘
 @MainActor
 final class SafeScanCache {
     static let shared = SafeScanCache()
@@ -137,8 +137,6 @@ struct CleanReport {
     var freed: Int64 = 0
     var removed: [String] = []
     var failures: [(path: String, reason: String)] = []
-    /// 试运行：只统计与列出，不实际删除
-    var preview = false
     /// 命中排除项而被跳过的条目数
     var skipped = 0
     /// 原路径 -> 废纸篓路径，用于撤销还原
@@ -147,11 +145,9 @@ struct CleanReport {
     var trashedBytes: Int64 = 0
 
     var removedCount: Int { removed.count }
-    var isPreview: Bool { preview }
 
-    /// 试运行不能写“已释放”，否则等于骗人
     var freedSummary: String {
-        preview ? L("试运行：本可释放 {0}", [String(describing: (Format.bytes(freed)))]) : L("已释放 {0}", [String(describing: (Format.bytes(freed)))])
+        L("已释放 {0}", [String(describing: (Format.bytes(freed)))])
     }
 }
 

@@ -6,7 +6,7 @@
 
 <p align="center">
   广大 macOS 用户苦某 Clean 工具久矣。既然找不到称心的选择，我便自己动手做了一个：<br>
-  原生 macOS 清理工具，清理垃圾缓存、大文件、重复文件与相似图片，管理隐私痕迹、应用卸载、登录项、扩展与磁盘空间。
+  原生 macOS 清理与系统监控工具，清理垃圾缓存、大文件、重复文件与相似图片，管理隐私痕迹、应用卸载、登录项、扩展与磁盘空间，并提供独立常驻的菜单栏状态面板。
 </p>
 
 <p align="center">
@@ -35,9 +35,14 @@ CleanOurMac 是一个使用 SwiftUI 编写的原生 macOS 清理工具（macOS 1
 | --- | --- |
 | ![系统垃圾](docs/images/cleanup.jpg) | ![隐私清理](docs/images/privacy.jpg) |
 
-| 磁盘分析 |
-| --- |
-| ![磁盘分析](docs/images/space-lens.jpg) |
+| 磁盘分析 | 应用卸载 |
+| --- | --- |
+| ![磁盘分析](docs/images/space-lens.jpg) | ![应用卸载](docs/images/uninstaller.jpg) |
+
+<p align="center">
+  <img src="docs/images/status-panel.png" width="340" alt="菜单栏状态面板"><br>
+  <sub>独立常驻菜单栏状态面板：健康度、防护、存储、内存、电池、CPU、网络与连接设备</sub>
+</p>
 
 ---
 
@@ -62,14 +67,23 @@ CleanOurMac 是一个使用 SwiftUI 编写的原生 macOS 清理工具（macOS 1
 - **登录项管理**：管理登录 App、LaunchAgent、LaunchDaemon，支持启用/停用与移除
 - **扩展管理**：通过 `pluginkit` 管理访达、Safari、快速查看与 Spotlight 扩展
 - **系统维护**：刷新 DNS 缓存、重建 Launch Services、精简本地时间机器快照、重建 Spotlight 索引、执行维护脚本、校验启动磁盘
-- **系统状态**：实时 CPU、内存、压缩内存/交换、网络、磁盘、电池与负载
+- **系统状态**：实时 CPU、内存、压缩内存/交换、网络、磁盘、电池与负载；内置硬件诊断卡片，读取 Apple 内置 NVMe SSD 的 SMART 健康与温度、Apple Silicon CPU / 电池温度，并可一键释放可回收内存
 - **活动记录**：最多保存 300 条清理/卸载/维护记录；卸载类记录支持将废纸篓中的条目「放回原处」
 
 ### 体验与安全
 
-- **菜单栏**：主窗口关闭后保留菜单栏入口与快捷清理，可选显示 CPU / 内存 / 实时网速
+- **独立菜单栏状态面板**：由内嵌的独立 helper 进程提供（无需额外安装），退出主程序后仍常驻菜单栏；包含
+  - **Mac 健康度**：本地规则评分（磁盘空间、磁盘寿命、内存压力、电池健康、运行时长、热压力、完全磁盘访问），可展开查看各因素
+  - **防护状态**：系统 XProtect 定义版本与完全磁盘访问状态
+  - **存储**：启动盘容量与已用比例、废纸篓大小与一键清空、内置 NVMe SSD 的 SMART 寿命 / 温度 / 写入量 / 通电时长
+  - **内存**：系统 / 应用 / 可用分配条、内存压力、交换空间、压缩内存、占用 Top 应用（可退出）与一键释放可回收内存
+  - **电池**：充电状态与剩余时间、健康度、循环次数、电池温度、高耗电应用（可退出）
+  - **CPU**：实时负载曲线、平均 / 最高温度、热压力、运行时长、CPU 占用 Top 应用（可退出）
+  - **网络**：SSID、安全协议、VPN、连接时长、实时上下行速率与系统 `networkQuality` 测速
+  - **连接设备**：外置磁盘、外接显示器、蓝牙设备与 AirPods 电量（低于 20% 红色提示）
+  - **建议卡片**：废纸篓过大、内存压力偏高、磁盘空间不足、运行时间过长等，可单条关闭 30 天
+  - 面板仅在展开时采样，收起后停止后台轮询；占用与性能说明见 [ARCHITECTURE.md](ARCHITECTURE.md)
 - **计划清理**：每日定时静默执行一次安全规则快速清理（通过 LaunchAgent，仅应用位于 `/Applications` 时启用）
-- **试运行模式**：只列出将删除的条目，不实际删除、不写记录、不改登录项
 - **清理前确认**、**排除项**（文件夹与规则）与**中英文双语界面**
 - **自身更新**：集成 Sparkle 2（Ed25519 验签）
 - 详见下方「安全设计」与 [SAFETY.md](SAFETY.md)
@@ -174,13 +188,15 @@ xcodebuild -project CleanOurMac.xcodeproj -scheme CleanOurMac \
 - 计划清理仅在应用位于 `/Applications/CleanOurMac.app` 时生效
 - 相似图片一次最多分析 600 张图片；大文件与重复文件仅扫描常用用户目录，不遍历全盘
 - 需要管理员权限的系统级清理为永久删除，无法通过废纸篓恢复
+- 状态面板的磁盘健康仅支持 Apple 内置 NVMe SSD；CPU 温度依赖 Apple Silicon HID 传感器，未匹配到传感器时显示“不可用”；未授予定位权限时 Wi‑Fi 名称显示为“名称需定位权限”；网络测速仅在手动点击时通过系统 `networkQuality` 临时联网
 
 ---
 
 ## 致谢
 
 - [Sparkle](https://github.com/sparkle-project/Sparkle) — 应用自更新框架（MIT License），完整声明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
-- 使用 SwiftUI、AppKit、Vision、ImageIO、IOKit、UserNotifications 等系统框架
+- 硬件诊断与独立菜单栏能力参考并原生重写了 [disk-health](https://github.com/editwe/disk-health)、[Stats](https://github.com/exelban/stats)、[FreeRAMMac](https://github.com/RobiiAragon/FreeRAMMac)、[MacSai](https://github.com/iliyami/MacSai) 的实现思路，不依赖、也不要求安装这些项目，许可声明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
+- 使用 SwiftUI、AppKit、Vision、ImageIO、IOKit、ServiceManagement、UserNotifications 等系统框架
 
 ## 开源许可
 

@@ -43,19 +43,6 @@ private struct GeneralSettingsView: View {
         Form {
             Section(L("清理行为")) {
                 Toggle(L("清理前再次确认"), isOn: $prefs.confirmBeforeClean)
-                Toggle(L("试运行：只预览，不删除"), isOn: $prefs.previewOnly)
-                Text(L("开启后所有清理只列出将被删除的条目，适合第一次使用或核对规则。"))
-                    .font(.system(size: 11))
-                    .foregroundStyle(Theme.textFaint)
-            }
-
-            Section(L("菜单栏")) {
-                Toggle(L("在菜单栏显示 CPU、内存与网络"), isOn: $prefs.menuBarShowsMetrics)
-                if prefs.menuBarShowsMetrics {
-                    Toggle(L("显示 CPU"), isOn: $prefs.menuBarShowsCPU)
-                    Toggle(L("显示内存"), isOn: $prefs.menuBarShowsMemory)
-                    Toggle(L("显示网络速度"), isOn: $prefs.menuBarShowsNetwork)
-                }
             }
 
             Section(L("应用更新")) {

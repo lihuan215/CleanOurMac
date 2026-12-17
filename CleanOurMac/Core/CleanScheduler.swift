@@ -232,9 +232,7 @@ final class CleanScheduler: ObservableObject {
         guard prefs.notificationsEnabled else { return }
         let report = outcome.report
         let body: String
-        if report.preview {
-            body = L("试运行模式：本可释放 {0}（{1} 项），未实际删除", [String(describing: (Format.bytes(report.freed))), String(describing: (report.removedCount))])
-        } else if report.removedCount == 0 {
+        if report.removedCount == 0 {
             body = outcome.scanned > 0 ? L("命中的条目都需要管理员权限，本次未删除") : L("没有发现可清理的系统垃圾")
         } else {
             body = L("已释放 {0}，移除 {1} 项", [String(describing: (Format.bytes(report.freed))), String(describing: (report.removedCount))])

@@ -186,8 +186,6 @@ final class DuplicatesModel: ObservableObject {
         }
         let report = await Cleaner.trash(entries)
         self.report = report
-        // 试运行只列结果，不动列表、不写历史
-        guard !report.preview else { return }
 
         let removed = Set(report.removed)
         var updated: [DuplicateGroup] = []

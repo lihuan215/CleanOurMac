@@ -37,8 +37,7 @@ struct SmartCareView: View {
     private let spacing: CGFloat = 14
 
     private var isDone: Bool {
-        guard let report = model.report else { return false }
-        return !report.preview
+        model.report != nil
     }
 
     private var showLanding: Bool {

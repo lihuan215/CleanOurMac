@@ -11,7 +11,6 @@ CleanOurMac 的删除能力全部经过 `Cleaner` → `DeletionGuard`。任何�
 3. **系统级路径需要管理员授权**
    - `/Library`、`/Applications`、`/private/var/db/receipts` 等位置若无法移入废纸篓，会合并为一次管理员授权后 `rm -rf`
    - 授权弹窗与界面文案会明确说明「永久删除，无法从废纸篓恢复」
-4. **试运行模式**（`prefs.previewOnly`）只统计并列出目标，不执行任何删除、不写活动记录、不修改登录项或后台服务
 
 ## DeletionGuard 校验
 
@@ -42,6 +41,14 @@ CleanOurMac 的删除能力全部经过 `Cleaner` → `DeletionGuard`。任何�
 - 通过 `launchctl bootout` 停止相关 LaunchAgent/LaunchDaemon 服务，再移除 plist
 - 先尝试移入废纸篓；只有确实无权处理的系统级残留才合并进一次管理员授权
 - 与其它已安装应用共用的组容器 / 应用脚本目录默认不勾选，并标注「其他应用共用」
+
+## 菜单栏状态面板与硬件读取
+
+- 状态面板由随应用内嵌的独立 helper 进程提供（`Contents/Library/LoginItems/CleanOurMacMenu.app`），不需要安装任何外部组件，也不申请额外权限
+- 磁盘健康、CPU/电池温度通过 IOKit 只读查询（NVMe SMART / HID sensor / `AppleSmartBattery`），仅用于展示，不修改磁盘或系统配置
+- “释放内存”调用 `mach_vm_purgable_control` 请求内核丢弃可回收内存，不关闭应用、不删除文件、不需要管理员权限
+- 状态面板清空废纸篓前会弹出确认框，并明确提示“永久删除，无法恢复”；清空内容直接删除 `~/.Trash` 下的顶层条目，不经过系统级授权
+- 状态面板退出时同时退出主程序；网络测速仅在手动点击时调用系统 `/usr/bin/networkQuality`，不常驻联网
 
 ## 已知边界
 

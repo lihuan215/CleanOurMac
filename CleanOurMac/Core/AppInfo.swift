@@ -87,10 +87,7 @@ enum Diagnostics {
 
         lines += [
             "",
-            L("试运行模式：{0}", [String(describing: (prefs.previewOnly ? L("开启") : L("关闭")))]),
             L("清理前确认：{0}", [String(describing: (prefs.confirmBeforeClean ? L("开启") : L("关闭")))]),
-            L("系统通知：{0}", [String(describing: (prefs.notificationsEnabled ? L("开启") : L("关闭")))]),
-            L("菜单栏指标：{0}", [String(describing: (prefs.menuBarShowsMetrics ? L("开启") : L("关闭")))]),
             L("计划清理：{0}", [String(describing: (prefs.scheduledEnabled ? L("开启，每天 {0}", [String(describing: (prefs.scheduledTimeText))]) : L("关闭")))]),
             L("计划任务状态：{0}", [String(describing: (CleanScheduler.shared.statusText))]),
             L("完全磁盘访问：{0}", [String(describing: (FullDiskAccess.probe().title))]),

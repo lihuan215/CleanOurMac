@@ -119,7 +119,7 @@ struct OnboardingView: View {
     private var readyPage: some View {
         VStack(alignment: .leading, spacing: 20) {
             hero(symbol: "checkmark.seal", title: L("准备好了"),
-                 detail: L("先开一次试运行看看会删掉什么，确认没问题再关掉它。"))
+                 detail: L("个人文件默认移入废纸篓，清理前会再次确认；需要管理员授权的系统级清理会明确提示。"))
 
             VStack(alignment: .leading, spacing: 14) {
                 Toggle(isOn: $launchAtLogin) {
@@ -128,20 +128,6 @@ struct OnboardingView: View {
                             .font(.system(size: 12.5, weight: .semibold))
                             .foregroundStyle(Theme.text)
                         Text(L("开机登录后在状态栏自动运行，可随时在设置中关闭"))
-                            .font(.system(size: 11))
-                            .foregroundStyle(Theme.textFaint)
-                    }
-                }
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .tint(Theme.accentDeep)
-
-                Toggle(isOn: $prefs.previewOnly) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(L("试运行模式"))
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(Theme.text)
-                        Text(L("只列出将被删除的条目，不真的删除，适合第一次使用"))
                             .font(.system(size: 11))
                             .foregroundStyle(Theme.textFaint)
                     }

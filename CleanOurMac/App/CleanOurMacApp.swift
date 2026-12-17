@@ -27,15 +27,6 @@ struct CleanOurMacApp: App {
         Settings {
             SettingsView()
         }
-
-        MenuBarExtra {
-            MenuBarPanel()
-                .environmentObject(state)
-                .environmentObject(HistoryStore.shared)
-        } label: {
-            MenuBarLabel()
-        }
-        .menuBarExtraStyle(.window)
     }
 }
 
@@ -104,9 +95,24 @@ struct AppCommands: Commands {
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var settingsObserver: NSObjectProtocol?
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         // 单元测试以本 App 为宿主启动，跳过菜单栏采样、废纸篓监看等副作用
         if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil { return }
+
+        // 独立菜单栏 helper 请求打开设置窗口
+        settingsObserver = DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name("com.cleanourmac.showSettings"),
+            object: nil,
+            queue: .main
+        ) { _ in
+            Task { @MainActor in
+                DockVisibility.showDockIcon()
+                NSApp.activate(ignoringOtherApps: true)
+                NotificationCenter.default.post(name: .showSettingsRequested, object: nil)
+            }
+        }
 
         Preferences.shared.applyAppearance()
         // 从脚本或调试器直接启动可执行文件时 Dock 可能拿不到 Bundle 图标，这里显式设置一次
@@ -130,8 +136,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 每天最多一次的后台更新检查与本地通知提醒
         Task { await UpdateBackgroundCheck.checkIfDue() }
 
-        // 菜单栏指标根据偏好决定是否常驻采样（与系统状态页共享同一个采样器）
-        StatusModel.shared.setMenuBarEnabled(Preferences.shared.menuBarShowsMetrics)
+        // 独立菜单栏状态面板：注册登录项、拉起并监听其意外退出
+        MenuBarHelper.shared.start()
 
         // 计划任务自愈：应用换了安装位置或登陆项被删掉时自动重装
         Task { @MainActor in

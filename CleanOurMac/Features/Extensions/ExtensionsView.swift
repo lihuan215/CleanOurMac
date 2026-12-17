@@ -38,13 +38,6 @@ final class ExtensionsModel: ObservableObject {
 
     func setEnabled(_ item: HostExtension, enabled: Bool) async {
         guard !busy.contains(item.id) else { return }
-        if Preferences.shared.previewOnly {
-            if let index = items.firstIndex(where: { $0.id == item.id }) {
-                items[index].enabled = item.enabled
-            }
-            errorText = L("试运行：不会实际更改扩展状态")
-            return
-        }
         busy.insert(item.id)
         let previous = item.enabled
 

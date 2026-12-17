@@ -6,7 +6,7 @@
 
 <p align="center">
   Mac users have long suffered from a certain "Clean" utility. So I built my own:<br>
-  a native macOS cleaner for caches and junk, large files, duplicate files and similar photos, privacy traces, app uninstall, login items, extensions and disk space.
+  a native macOS cleaner and system monitor for caches and junk, large files, duplicate files and similar photos, privacy traces, app uninstall, login items, extensions and disk space, with a standalone always-on menu bar status panel.
 </p>
 
 <p align="center">
@@ -35,9 +35,14 @@ CleanOurMac is a native macOS 14+ utility written in SwiftUI (Universal: Apple S
 | --- | --- |
 | ![System Junk](docs/images/cleanup.jpg) | ![Privacy Cleanup](docs/images/privacy.jpg) |
 
-| Disk Analysis |
-| --- |
-| ![Disk Analysis](docs/images/space-lens.jpg) |
+| Disk Analysis | App Uninstaller |
+| --- | --- |
+| ![Disk Analysis](docs/images/space-lens.jpg) | ![App Uninstaller](docs/images/uninstaller.jpg) |
+
+<p align="center">
+  <img src="docs/images/status-panel.png" width="340" alt="Menu bar status panel"><br>
+  <sub>Standalone menu bar status panel: health, protection, storage, memory, battery, CPU, network and connected devices</sub>
+</p>
 
 ---
 
@@ -62,14 +67,23 @@ CleanOurMac is a native macOS 14+ utility written in SwiftUI (Universal: Apple S
 - **Login Items**: manage login apps, LaunchAgents and LaunchDaemons (enable/disable/remove)
 - **Extensions**: manage Finder, Safari, Quick Look and Spotlight extensions via `pluginkit`
 - **Maintenance**: flush DNS cache, rebuild Launch Services, thin local Time Machine snapshots, rebuild Spotlight index, run periodic scripts, verify the startup disk
-- **System Status**: live CPU, memory, compressed memory / swap, network, disk, battery and load average
+- **System Status**: live CPU, memory, compressed memory / swap, network, disk, battery and load average, plus a hardware diagnostics card that reads NVMe SMART health and temperature, Apple Silicon CPU / battery temperatures, and releases purgeable memory on demand
 - **Activity Log**: keeps up to 300 cleanup/uninstall/maintenance records; uninstall records can restore Trashed items to their original paths
 
 ### Experience & Safety
 
-- **Menu bar**: stays in the menu bar after closing the main window, with quick clean and optional CPU / memory / network metrics
+- **Standalone menu bar status panel**: provided by an embedded helper process (nothing extra to install) that stays in the menu bar after quitting the main app:
+  - **Mac Health**: local rule-based score (disk space, disk life, memory pressure, battery health, uptime, thermal pressure, Full Disk Access) with expandable factors
+  - **Protection**: system XProtect definition version and Full Disk Access status
+  - **Storage**: startup disk usage, Trash size with one-click empty, built-in NVMe SSD SMART life / temperature / bytes written / power-on hours
+  - **Memory**: system / apps / available allocation bar, pressure, swap, compressed memory, top memory apps (quit), and one-click release of purgeable memory
+  - **Battery**: charging state and remaining time, health, cycle count, battery temperature, high-energy apps (quit)
+  - **CPU**: live load chart, average / peak temperature, thermal pressure, uptime, top CPU apps (quit)
+  - **Network**: SSID, security protocol, VPN, connection duration, live upload / download rate and system `networkQuality` speed test
+  - **Connected Devices**: external volumes, external displays, Bluetooth devices and AirPods battery levels (below 20% highlighted in red)
+  - **Recommendations**: oversized Trash, high memory pressure, low disk space, long uptime and more, each dismissible for 30 days
+  - Sampling only runs while the panel is open; all polling stops when it closes
 - **Scheduled cleanup**: runs a daily silent quick clean of safe rules via LaunchAgent (enabled when the app is in `/Applications`)
-- **Preview mode**: lists what would be deleted without deleting, writing history, or modifying login items
 - **Confirm before clean**, **exclusions** (folders and rules), and **Simplified Chinese / English UI**
 - **Self-update**: Sparkle 2 with Ed25519 signature verification
 - See "Safety" below and [SAFETY.md](SAFETY.md)
@@ -172,13 +186,15 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for details.
 - Scheduled cleanup only works when the app is located at `/Applications/CleanOurMac.app`
 - Similar images analyzes at most 600 images per run; large/duplicate scans only cover common user folders
 - Administrator-level system cleanup is permanent and cannot be restored from the Trash
+- The status panel's disk health only supports built-in Apple NVMe SSDs; CPU temperature depends on Apple Silicon HID sensors and shows "Unavailable" when no matching sensors exist; without Location permission the Wi-Fi name shows as needing permission; network speed test runs only when clicked and uses the system `networkQuality` service
 
 ---
 
 ## Acknowledgements
 
 - [Sparkle](https://github.com/sparkle-project/Sparkle) — app update framework (MIT License); full notice in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
-- Built with SwiftUI, AppKit, Vision, ImageIO, IOKit, UserNotifications and other system frameworks
+- Hardware diagnostics and the standalone menu bar helper were implemented natively with reference to [disk-health](https://github.com/editwe/disk-health), [Stats](https://github.com/exelban/stats), [FreeRAMMac](https://github.com/RobiiAragon/FreeRAMMac) and [MacSai](https://github.com/iliyami/MacSai). None of these tools need to be installed; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
+- Built with SwiftUI, AppKit, Vision, ImageIO, IOKit, ServiceManagement, UserNotifications and other system frameworks
 
 ## License
 

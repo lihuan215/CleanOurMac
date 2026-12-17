@@ -16,14 +16,16 @@ CleanOurMac 是一个**本地运行**的 macOS 清理工具：
 | 检查已安装应用更新（应用更新模块） | `https://itunes.apple.com/lookup?...` | 仅对带 App Store 收据的应用，查询最新版本号与商店页面链接 |
 | 检查 Sparkle 分发的第三方应用更新 | 各应用自身 `Info.plist` 中的 `SUFeedURL`（仅 HTTPS） | 解析 appcast 获取最新版本；只有你点击「更新」才会下载 |
 | 下载第三方应用更新直链 | appcast 中的更新包 URL | 仅允许 HTTPS 且必须通过应用自身 `SUPublicEDKey` 的 Ed25519 签名校验才会落盘；不满足条件时改为在系统浏览器中打开 |
+| 状态面板网络测速 | 系统 `/usr/bin/networkQuality` 及其测量服务 | 仅在你点击「开始测速」时运行，临时进行上下行测速；不常驻、不上传文件 |
 
-除上述请求外，应用不会与其他服务器通信。
+除上述请求外，应用不会与其他服务器通信。状态面板中的 SSID、VPN、路由接口、蓝牙设备与硬件温度等信息均为本机读取，不会上传。
 
 ## 本地保存的数据
 
 | 数据 | 位置 | 用途 |
 | --- | --- | --- |
 | 偏好设置、排除项路径、排除的规则 ID | `UserDefaults`（`com.cleanourmac.app`） | 保存你的选择 |
+| 主程序与菜单栏 helper 共享状态 | `UserDefaults` suite `com.cleanourmac.shared` | 打开设置请求、主动退出标记与已关闭的建议记录（不包含文件内容） |
 | 活动记录（最多 300 条） | `~/Library/Application Support/CleanOurMac/history.json` | 展示最近清理/卸载记录，支持把废纸篓里的条目放回原处 |
 | 系统服务备份 | `~/Library/Application Support/CleanOurMac/LoginBackups/` | 移除需要管理员权限的后台服务 plist 前保留备份，可在登录项页恢复或删除 |
 | 磁盘分析缓存 | `~/Library/Application Support/CleanOurMac/SpaceCache/` | 缓存最近分析结果（24 小时内复用），仅保存路径与体积统计 |

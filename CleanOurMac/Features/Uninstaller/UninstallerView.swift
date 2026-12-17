@@ -129,10 +129,6 @@ final class UninstallerModel: ObservableObject {
 
         for app in targets {
             let report = await Cleaner.uninstall(app: app, leftovers: [], selectedLoginItemNames: nil)
-            if report.preview {
-                batchSummary = L("试运行：不会实际卸载应用")
-                return
-            }
             totalFreed += report.freed
             trashedBytes += report.trashedBytes
             removedCount += report.removedCount
@@ -378,17 +374,13 @@ final class UninstallerModel: ObservableObject {
 
         working = true
         let chosenLoginNames = Set(loginItems.filter { selectedLoginItems.contains($0.id) }.map(\.name))
-        // 试运行模式下不改动登录项与后台服务
-        if !Preferences.shared.previewOnly {
-            await LoginItems.cleanupForUninstall(
-                appName: request.appName, bundleID: request.bundleID, appURL: request.appURL,
-                selectedLoginItemNames: loginItems.isEmpty ? nil : chosenLoginNames
-            )
-        }
+        await LoginItems.cleanupForUninstall(
+            appName: request.appName, bundleID: request.bundleID, appURL: request.appURL,
+            selectedLoginItemNames: loginItems.isEmpty ? nil : chosenLoginNames
+        )
         let report = await Cleaner.trash(chosen)
         self.report = report
         working = false
-        guard !report.preview else { return }
 
         HistoryStore.shared.append(ActivityRecord(
             kind: .uninstall,
@@ -480,7 +472,6 @@ final class UninstallerModel: ObservableObject {
         let report = await Cleaner.trash(chosen.map(\.entry))
         self.report = report
         working = false
-        guard !report.preview else { return }
 
         guard !report.removed.isEmpty else { return }
         HistoryStore.shared.append(ActivityRecord(
@@ -510,7 +501,6 @@ final class UninstallerModel: ObservableObject {
         )
         self.report = report
         working = false
-        guard !report.preview else { return }
 
         let removedApp = report.removed.contains(app.url.path)
 
@@ -681,9 +671,7 @@ struct UninstallerView: View {
             state.refreshDisk()
             state.refreshTrash()
             if let report = model.report {
-                if report.preview {
-                    state.showToast(report.freedSummary)
-                } else if report.removed.contains(app.url.path) {
+                if report.removed.contains(app.url.path) {
                     if report.trashedBytes > 0 {
                         state.showToast(L("已卸载 {0}，约 {1} 已移到废纸篓", [
                             String(describing: (app.name)),

@@ -87,10 +87,6 @@ final class OptimizeModel: ObservableObject {
 
     func run(_ task: MaintenanceTask) async {
         guard let index = tasks.firstIndex(where: { $0.id == task.id }) else { return }
-        if Preferences.shared.previewOnly {
-            tasks[index].state = .done(L("试运行：不会实际执行维护任务"))
-            return
-        }
         tasks[index].state = .running
         let started = Date()
 

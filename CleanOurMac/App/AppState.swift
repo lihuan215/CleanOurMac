@@ -242,7 +242,7 @@ final class AppState: ObservableObject {
             return
         }
         let report = await TrashService.empty()
-        if !report.preview && !report.removed.isEmpty {
+        if !report.removed.isEmpty {
             HistoryStore.shared.append(ActivityRecord(
                 kind: .cleanup,
                 title: L("清空废纸篓"),
@@ -256,9 +256,7 @@ final class AppState: ObservableObject {
         }
         refreshDisk()
         refreshTrash()
-        if report.preview {
-            showToast(report.freedSummary)
-        } else if report.removed.isEmpty && report.failures.isEmpty {
+        if report.removed.isEmpty && report.failures.isEmpty {
             showToast(L("废纸篓已经是空的"))
         } else {
             showToast(L("废纸篓已清空，释放 {0}", [String(describing: (Format.bytes(report.freed)))]))

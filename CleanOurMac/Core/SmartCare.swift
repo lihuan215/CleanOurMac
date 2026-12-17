@@ -245,9 +245,6 @@ final class SmartCareModel: ObservableObject {
         let report = await Cleaner.trash(entries)
         self.report = report
 
-        // 试运行只列结果，不动列表、不写历史
-        if report.preview { return }
-
         let removed = Set(report.removed)
         for index in items.indices where items[index].safe {
             let removedEntries = items[index].entries.filter { removed.contains($0.path) }

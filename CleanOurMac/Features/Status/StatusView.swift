@@ -268,22 +268,11 @@ final class StatusModel: ObservableObject {
     private var timer: Timer?
     private var processTask: Task<Void, Never>?
     private var statusVisible = false
-    private var menuBarEnabled = false
 
-    /// 状态页当前是否可见
+    /// 状态页当前是否可见：只有打开该页时才采样，离开后停止
     func setStatusVisible(_ visible: Bool) {
         statusVisible = visible
-        syncRunning()
-    }
-
-    /// 菜单栏指标是否开启
-    func setMenuBarEnabled(_ enabled: Bool) {
-        menuBarEnabled = enabled
-        syncRunning()
-    }
-
-    private func syncRunning() {
-        if statusVisible || menuBarEnabled {
+        if statusVisible {
             startSampling()
         } else {
             stopSampling()
@@ -424,6 +413,7 @@ struct StatusView: View {
                 }
 
                 processCard
+                HardwareDiagnosticsView()
             }
             .padding(24)
         }
@@ -432,7 +422,7 @@ struct StatusView: View {
         }
         .onDisappear { model.setStatusVisible(false) }
         .onChange(of: state.module) { _, module in
-            // 视图常驻用于缓存，但采样只在当前页或菜单栏指标开启时运行
+            // 视图常驻用于缓存，但采样只在当前页可见时运行
             model.setStatusVisible(module == .status)
         }
     }

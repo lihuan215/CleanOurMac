@@ -186,8 +186,6 @@ final class SimilarImagesModel: ObservableObject {
         }
         let report = await Cleaner.trash(entries)
         self.report = report
-        // 试运行只列结果，不动列表、不写历史
-        guard !report.preview else { return }
 
         let removed = Set(report.removed)
         var updated: [SimilarGroup] = []
@@ -941,10 +939,6 @@ struct PhotoSimilarView: View {
 
     private func requestDelete() {
         guard !model.selected.isEmpty, !model.deleting else { return }
-        if Preferences.shared.previewOnly {
-            state.showToast(L("试运行：不会实际删除照片"))
-            return
-        }
         let execute: () -> Void = {
             Task {
                 let outcome = await model.deleteSelected()

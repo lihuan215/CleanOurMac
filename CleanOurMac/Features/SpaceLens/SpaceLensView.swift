@@ -114,7 +114,6 @@ final class SpaceModel: ObservableObject {
         let report = await Cleaner.trash(entries)
         cleaning = false
         lastReport = report
-        guard !report.preview else { return }
         let removedPaths = Set(report.removed)
         for node in targets where removedPaths.contains(node.url.path) {
             nodes.removeAll { $0.id == node.id }

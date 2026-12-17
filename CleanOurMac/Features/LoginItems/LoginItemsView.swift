@@ -106,13 +106,6 @@ final class LoginItemsModel: ObservableObject {
     func setEnabled(_ item: LoginItem, enabled: Bool) async {
         guard !busy.contains(item.id) else { return }
         let previous = item.enabled
-        if Preferences.shared.previewOnly {
-            if let index = items.firstIndex(where: { $0.id == item.id }) {
-                items[index].enabled = previous
-            }
-            notice = L("试运行：不会实际修改登录项或后台服务")
-            return
-        }
         busy.insert(item.id)
 
         let result = await LoginItems.setEnabled(item, enabled: enabled)
@@ -136,10 +129,6 @@ final class LoginItemsModel: ObservableObject {
 
     func remove(_ item: LoginItem) async {
         guard !busy.contains(item.id) else { return }
-        if Preferences.shared.previewOnly {
-            notice = L("试运行：不会实际移除登录项或后台服务")
-            return
-        }
         busy.insert(item.id)
 
         let result: LoginItems.ActionResult
@@ -176,10 +165,6 @@ final class LoginItemsModel: ObservableObject {
     func removeBroken() async {
         let targets = items.filter { $0.isBroken && !busy.contains($0.id) }
         guard !targets.isEmpty else { return }
-        if Preferences.shared.previewOnly {
-            notice = L("试运行：不会实际移除失效登录项")
-            return
-        }
         for item in targets { busy.insert(item.id) }
 
         // 后台服务合并处理：系统级项目只弹一次管理员授权
@@ -233,10 +218,6 @@ final class LoginItemsModel: ObservableObject {
     }
 
     func addLoginApp(url: URL) async {
-        if Preferences.shared.previewOnly {
-            notice = L("试运行：不会实际添加登录项")
-            return
-        }
         let result = await LoginItems.addLoginApp(path: url.path)
         if result.ok {
             notice = result.message

@@ -46,17 +46,6 @@ body:
     validations:
       required: true
 
-  - type: dropdown
-    id: preview
-    attributes:
-      label: 是否开启试运行模式
-      options:
-        - 未开启
-        - 已开启
-        - 不确定
-    validations:
-      required: true
-
   - type: textarea
     id: steps
     attributes:

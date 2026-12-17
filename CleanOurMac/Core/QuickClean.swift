@@ -1,6 +1,6 @@
 import Foundation
 
-/// 菜单栏「快速清理」：只处理安全且默认勾选的规则，不触碰需要人工确认的条目
+/// 计划任务的「快速清理」：只处理安全且默认勾选的规则，不触碰需要人工确认的条目
 enum QuickClean {
     struct Outcome {
         /// 扫描命中的总大小（含因权限无法删除的部分）
@@ -46,8 +46,7 @@ enum QuickClean {
     static func execute(_ plan: Plan, label: String = L("快速清理")) async -> Outcome {
         guard !plan.entries.isEmpty else { return Outcome(scanned: plan.scanned) }
         let report = await Cleaner.trash(plan.entries)
-        // 试运行只展示结果，不写入活动记录
-        if !report.preview, report.removedCount > 0 {
+        if report.removedCount > 0 {
             HistoryStore.shared.append(ActivityRecord(
                 kind: .cleanup,
                 title: label,

@@ -93,8 +93,6 @@ final class PrivacyModel: ObservableObject {
         let entries = selectedItems.map { $0.entry }
         let report = await Cleaner.trash(entries)
         self.report = report
-        // 试运行只列结果，不动列表、不写历史
-        guard !report.preview else { return }
 
         let removed = Set(report.removed)
         result.items.removeAll { removed.contains($0.url.path) }
@@ -136,10 +134,6 @@ final class PrivacyModel: ObservableObject {
 
     func removeSelectedWiFi() async {
         guard !selectedWiFi.isEmpty, !wifiBusy else { return }
-        if Preferences.shared.previewOnly {
-            wifiNotice = L("试运行：不会实际移除 Wi-Fi 网络")
-            return
-        }
         wifiBusy = true
         let names = Array(selectedWiFi)
         let result = await PrivacyScanner.removeWiFiNetworks(names)
@@ -323,12 +317,8 @@ struct PrivacyView: View {
             }
             Spacer()
             Button(L("清空剪贴板")) {
-                if prefs.previewOnly {
-                    state.showToast(L("试运行：不会清空剪贴板"))
-                } else {
-                    model.clearClipboard()
-                    state.showToast(L("剪贴板已清空"))
-                }
+                model.clearClipboard()
+                state.showToast(L("剪贴板已清空"))
             }
             .buttonStyle(GhostButtonStyle(compact: true))
             .disabled(PrivacyScanner.clipboardSize() == 0)

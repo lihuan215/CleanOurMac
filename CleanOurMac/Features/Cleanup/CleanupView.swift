@@ -120,8 +120,6 @@ final class CleanupModel: ObservableObject {
         guard !entries.isEmpty else { return }
         let report = await Cleaner.trash(entries)
         self.report = report
-        // 试运行只列结果，不动列表、不写历史
-        guard !report.preview else { return }
 
         let removedSet = Set(report.removed)
         selected.subtract(removedSet)
@@ -198,7 +196,7 @@ struct CleanupView: View {
             cleaning = false
             if let report = model.report {
                 state.showToast(
-                    report.preview ? report.freedSummary : L("清理完成，释放 {0}", [String(describing: (Format.bytes(report.freed)))]),
+                    L("清理完成，释放 {0}", [String(describing: (Format.bytes(report.freed)))]),
                     offerEmptyTrash: report.trashedBytes > 0
                 )
             }

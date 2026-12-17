@@ -186,7 +186,6 @@ final class LargeFilesModel: ObservableObject {
         }
         let report = await Cleaner.trash(entries)
         self.report = report
-        guard !report.preview else { return }
 
         let removed = Set(report.removed)
         files.removeAll { removed.contains($0.url.path) }

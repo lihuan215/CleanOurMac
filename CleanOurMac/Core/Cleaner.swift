@@ -37,16 +37,8 @@ enum Cleaner {
             }
         }
 
-        let preview = await MainActor.run { Preferences.shared.previewOnly }
-        if preview {
-            report.preview = true
-            report.freed = targets.reduce(0) { $0 + $1.entry.size }
-            report.removed = targets.map { $0.entry.path }
-            notifyFailures(report)
-            return report
-        }
-
         var needsAdmin: [(entry: ScanEntry, url: URL)] = []
+
 
         for target in targets {
             let entry = target.entry
@@ -116,7 +108,7 @@ enum Cleaner {
             }
         }
 
-        if !report.preview { await MainActor.run { SafeScanCache.shared.invalidate() } }
+        await MainActor.run { SafeScanCache.shared.invalidate() }
         notifyFailures(report)
         return report
     }
@@ -141,15 +133,6 @@ enum Cleaner {
             } else {
                 report.failures.append((entry.path, verdict.reason ?? L("安全校验未通过：受保护路径")))
             }
-        }
-
-        let preview = await MainActor.run { Preferences.shared.previewOnly }
-        if preview {
-            report.preview = true
-            report.freed = targets.reduce(0) { $0 + $1.entry.size }
-            report.removed = targets.map { $0.entry.path }
-            notifyFailures(report)
-            return report
         }
 
         // 先退出正在运行的应用及其内置辅助进程，否则移入废纸篓后进程仍会驻留
@@ -232,7 +215,7 @@ enum Cleaner {
                                                  precomputedComponents: appComponents)
         }
 
-        if !report.preview { await MainActor.run { SafeScanCache.shared.invalidate() } }
+        await MainActor.run { SafeScanCache.shared.invalidate() }
         notifyFailures(report)
         return report
     }

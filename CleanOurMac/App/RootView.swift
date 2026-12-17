@@ -4,6 +4,8 @@ import AppKit
 extension Notification.Name {
     /// 重新展示首次引导
     static let showOnboarding = Notification.Name("showOnboarding")
+    /// 独立菜单栏 helper 请求打开设置窗口
+    static let showSettingsRequested = Notification.Name("showSettingsRequested")
 }
 
 struct RootView: View {
@@ -86,6 +88,13 @@ struct RootView: View {
             if !prefs.onboardingDone {
                 showOnboarding = true
             }
+            if MenuBarShared.consumeOpenSettingsRequest() {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { openSettings() }
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .showSettingsRequested)) { _ in
+            guard MenuBarShared.consumeOpenSettingsRequest() else { return }
+            openSettings()
         }
         .onChange(of: state.module) { _, _ in
             state.refreshTrash()
@@ -181,17 +190,6 @@ struct RootView: View {
                     tone: .warning,
                     actionTitle: L("在访达中显示"),
                     action: { NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL]) },
-                    onDismiss: nil
-                )
-            }
-            if prefs.previewOnly {
-                Banner(
-                    symbol: "eye",
-                    title: L("试运行模式已开启"),
-                    detail: L("清理只会列出将被删除的条目，不会真的删除文件。"),
-                    tone: .info,
-                    actionTitle: L("前往设置"),
-                    action: { openSettings() },
                     onDismiss: nil
                 )
             }

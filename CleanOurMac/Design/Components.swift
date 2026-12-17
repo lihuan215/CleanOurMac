@@ -38,7 +38,7 @@ struct ScanButton: View {
 
 // MARK: - 横幅
 
-/// 权限、试运行等全局状态提示条
+/// 权限等全局状态提示条
 struct Banner: View {
     enum Tone {
         case info
