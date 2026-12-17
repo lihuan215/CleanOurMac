@@ -282,7 +282,7 @@ struct SpaceLensView: View {
                             node: node,
                             color: node.category.color,
                             isSelected: model.selectedID == node.id,
-                            showLabel: frame.width > 74 && frame.height > 34
+                            tileSize: CGSize(width: max(0, frame.width - 2), height: max(0, frame.height - 2))
                         )
                         .frame(width: max(0, frame.width - 2), height: max(0, frame.height - 2))
                         .offset(x: frame.minX + 1, y: frame.minY + 1)
@@ -476,9 +476,13 @@ private struct BlockView: View {
     let node: DirNode
     let color: Color
     let isSelected: Bool
-    let showLabel: Bool
+    let tileSize: CGSize
 
     var body: some View {
+        let showName = tileSize.width >= 26 && tileSize.height >= 16
+        let showSize = tileSize.width >= 36 && tileSize.height >= 28
+        let compact = tileSize.width < 46 || tileSize.height < 34
+
         ZStack(alignment: .topLeading) {
             RoundedRectangle(cornerRadius: 5, style: .continuous)
                 .fill(
@@ -488,18 +492,22 @@ private struct BlockView: View {
             RoundedRectangle(cornerRadius: 5, style: .continuous)
                 .strokeBorder(isSelected ? color : color.opacity(0.35), lineWidth: isSelected ? 2 : 1)
 
-            if showLabel {
-                VStack(alignment: .leading, spacing: 2) {
+            if showName {
+                VStack(alignment: .leading, spacing: compact ? 0 : 2) {
                     Text(node.name)
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: compact ? 8.5 : 11, weight: .semibold))
                         .foregroundStyle(Theme.text)
                         .lineLimit(1)
-                    Text(Format.bytes(node.size))
-                        .font(.numeric(9.5))
-                        .foregroundStyle(Theme.text.opacity(0.6))
+                        .truncationMode(.middle)
+                    if showSize {
+                        Text(Format.bytes(node.size))
+                            .font(.numeric(compact ? 7.5 : 9.5))
+                            .foregroundStyle(Theme.text.opacity(0.6))
+                            .lineLimit(1)
+                    }
                 }
-                .padding(.horizontal, 7)
-                .padding(.vertical, 5)
+                .padding(.horizontal, compact ? 3 : 7)
+                .padding(.vertical, compact ? 2 : 5)
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
