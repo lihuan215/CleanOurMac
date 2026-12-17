@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 报告安全漏洞或数据丢失问题
+    url: https://github.com/lihuan215/CleanOurMac/security/advisories/new
+    about: 请私下报告安全问题，不要在公开 Issue 中披露可利用细节（详见 SECURITY.md）。
+  - name: 使用问题与交流讨论
+    url: https://github.com/lihuan215/CleanOurMac/discussions
+    about: 在 GitHub Discussions 中交流使用问题、分享规则建议或讨论路线图。

@@ -1,0 +1,34 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Run unit tests
+        run: |
+          xcodebuild -project CleanOurMac.xcodeproj -scheme CleanOurMac \
+            -configuration Debug -derivedDataPath build/DerivedData \
+            -destination 'platform=macOS' CODE_SIGN_IDENTITY="-" test
+
+      - name: Build Release
+        run: |
+          xcodebuild -project CleanOurMac.xcodeproj -scheme CleanOurMac \
+            -configuration Release -derivedDataPath build/DerivedData \
+            -destination 'platform=macOS' CODE_SIGN_IDENTITY="-" build

@@ -1,0 +1,2 @@
+/* 权限说明本地化 */
+"NSAppleEventsUsageDescription" = "CleanOurMac uses System Events to read and manage login items and requests administrator authorization when running system maintenance commands.";

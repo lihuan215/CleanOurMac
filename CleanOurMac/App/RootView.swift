@@ -1,0 +1,518 @@
+import SwiftUI
+import AppKit
+
+extension Notification.Name {
+    /// 重新展示首次引导
+    static let showOnboarding = Notification.Name("showOnboarding")
+    /// 让设置窗口切到「排除项」页
+    static let selectExclusionTab = Notification.Name("selectExclusionTab")
+}
+
+struct RootView: View {
+    @EnvironmentObject private var state: AppState
+    @ObservedObject private var prefs = Preferences.shared
+    @StateObject private var scheduler = CleanScheduler.shared
+    @Environment(\.openSettings) private var openSettings
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    @State private var fdStatus: FullDiskAccess.Status = .unknown
+    @State private var hideAccessBanner = false
+    @State private var failureNotice: CleanFailureNotice?
+    @State private var showOnboarding = false
+    /// 本次启动内访问过的模块：保留它们的视图与模型，切走再回来不重新扫描
+    @State private var visitedModules: [Module] = [.dashboard]
+    /// 缓存上限：超出的模块按最久未访问淘汰，避免模型与后台扫描无限堆积
+    private let maxCachedModules = 6
+
+    private var renderModules: [Module] {
+        visitedModules.contains(state.module) ? visitedModules : visitedModules + [state.module]
+    }
+
+    /// 记录访问并把模块挪到“最近使用”末尾；超过上限时淘汰最久未访问的
+    private func cacheModule(_ module: Module) {
+        visitedModules.removeAll { $0 == module }
+        visitedModules.append(module)
+
+        var surplus = visitedModules.count - maxCachedModules
+        guard surplus > 0 else { return }
+        visitedModules.removeAll { cached in
+            guard surplus > 0, cached != state.module else { return false }
+            surplus -= 1
+            return true
+        }
+    }
+
+    var body: some View {
+        ZStack {
+            ambientBackground
+            HStack(spacing: 0) {
+                Sidebar()
+                ZStack(alignment: .top) {
+                    VStack(spacing: 0) {
+                        globalBanners
+                        ZStack {
+                            // 已访问模块常驻视图树：扫描继续、结果与勾选状态保留
+                            ForEach(renderModules) { module in
+                                let active = module == state.module
+                                moduleView(module)
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                    .opacity(active ? 1 : 0)
+                                    .zIndex(active ? 1 : 0)
+                                    .allowsHitTesting(active)
+                                    .disabled(!active)
+                                    .accessibilityHidden(!active)
+                            }
+                        }
+                        .animation(Motion.easeInOut(0.18, reduceMotion: reduceMotion), value: state.module)
+                    }
+                }
+                .overlay(alignment: .bottom) {
+                    if let toast = state.toast {
+                        ToastBanner(text: toast)
+                            .padding(.bottom, 24)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+                }
+                .animation(Motion.easeInOut(0.25, reduceMotion: reduceMotion), value: state.toast)
+            }
+        }
+        .background(WindowDragConfigurator())
+        .preferredColorScheme(.dark)
+        .onAppear {
+            fdStatus = FullDiskAccess.probe()
+            if !prefs.onboardingDone {
+                showOnboarding = true
+            }
+        }
+        .onDisappear {
+            // 主窗口关闭后只留在状态栏，不占 Dock
+            DockVisibility.hideDockIcon()
+        }
+        .onChange(of: state.module) { _, module in
+            cacheModule(module)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .cleanReportDidFail)) { note in
+            failureNotice = note.object as? CleanFailureNotice
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .trashDidReceiveApp)) { note in
+            guard let request = note.object as? UninstallRequest else { return }
+            state.uninstallRequest = request
+            state.module = .uninstaller
+            state.showToast(L("{0} 已移到废纸篓，可以顺带清理残留", [String(describing: (request.appName))]))
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .showOnboarding)) { _ in
+            showOnboarding = true
+        }
+        .overlay {
+            // 用浮层而不是 sheet：macOS 上 sheet 挂着时退出请求会被系统当成“已取消”
+            if let notice = failureNotice {
+                modalBackdrop {
+                    FailureSheet(report: notice.report, onClose: { failureNotice = nil })
+                }
+            } else if showOnboarding {
+                modalBackdrop {
+                    OnboardingView(onClose: { showOnboarding = false })
+                        .environmentObject(state)
+                }
+            }
+        }
+        .animation(Motion.easeInOut(0.18, reduceMotion: reduceMotion), value: showOnboarding)
+        .animation(Motion.easeInOut(0.18, reduceMotion: reduceMotion), value: failureNotice?.id)
+    }
+
+    /// 深紫渐变底 + 底部洋红、右上紫蓝与中心粉色氛围光
+    private var ambientBackground: some View {
+        ZStack {
+            LinearGradient(
+                colors: [Color(light: 0xF7F3FD, dark: 0x4C1478),
+                         Color(light: 0xF3EEFB, dark: 0x260C48),
+                         Color(light: 0xF6F1FC, dark: 0x17062E)],
+                startPoint: .topLeading, endPoint: .bottomTrailing
+            )
+            RadialGradient(colors: [Color(light: 0xE9C7FA, dark: 0xE23BB8).opacity(0.42), .clear],
+                           center: .bottom, startRadius: 20, endRadius: 620)
+            RadialGradient(colors: [Color(light: 0xD8D2FF, dark: 0x7B5CFF).opacity(0.34), .clear],
+                           center: .topTrailing, startRadius: 20, endRadius: 540)
+            RadialGradient(colors: [Color(light: 0xF6D2E8, dark: 0xFF5FA8).opacity(0.20), .clear],
+                           center: .center, startRadius: 40, endRadius: 480)
+        }
+        .ignoresSafeArea()
+    }
+
+    /// 浮层弹窗的统一外框：半透明遮罩 + 圆角 + 阴影
+    private func modalBackdrop<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        ZStack {
+            Color.black.opacity(0.5)
+                .ignoresSafeArea()
+            content()
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .stroke(Theme.stroke, lineWidth: 1)
+                )
+                .shadow(color: .black.opacity(0.38), radius: 28, y: 12)
+        }
+        .transition(.opacity)
+    }
+
+    @ViewBuilder
+    private var globalBanners: some View {
+        VStack(spacing: 8) {
+            if scheduler.needsReinstall {
+                Banner(
+                    symbol: "arrow.down.app",
+                    title: L("计划清理需要重新安装"),
+                    detail: L("请将 CleanOurMac 移动到「应用程序」文件夹后重新打开，计划清理会自动恢复"),
+                    tone: .warning,
+                    actionTitle: L("在访达中显示"),
+                    action: { NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL]) },
+                    onDismiss: nil
+                )
+            }
+            if prefs.previewOnly {
+                Banner(
+                    symbol: "eye",
+                    title: L("试运行模式已开启"),
+                    detail: L("清理只会列出将被删除的条目，不会真的删除文件。"),
+                    tone: .info,
+                    actionTitle: L("前往设置"),
+                    action: { openSettings() },
+                    onDismiss: nil
+                )
+            }
+            if fdStatus == .denied && !hideAccessBanner {
+                Banner(
+                    symbol: "lock.shield",
+                    title: L("未获得完全磁盘访问权限"),
+                    detail: L("邮件、Safari、其他用户数据等受保护目录不会被扫描，结果可能偏少。"),
+                    tone: .warning,
+                    actionTitle: L("去授权"),
+                    action: { FullDiskAccess.openSettings() },
+                    onDismiss: { hideAccessBanner = true }
+                )
+            }
+        }
+        .padding(.horizontal, 24)
+        .padding(.top, 16)
+    }
+
+    @ViewBuilder
+    private func moduleView(_ module: Module) -> some View {
+        switch module {
+        case .dashboard: DashboardView()
+        case .smartCare: SmartCareView()
+        case .cleanup: CleanupView()
+        case .largeFiles: LargeFilesView()
+        case .duplicates: DuplicatesView()
+        case .similarImages: SimilarImagesView()
+        case .privacy: PrivacyView()
+        case .mailAttachments: MailAttachmentsView()
+        case .uninstaller: UninstallerView()
+        case .updater: UpdaterView()
+        case .loginItems: LoginItemsView()
+        case .extensions: ExtensionsView()
+        case .spaceLens: SpaceLensView()
+        case .optimize: OptimizeView()
+        case .status: StatusView()
+        case .activity: ActivityView()
+        }
+    }
+}
+
+private struct ToastBanner: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 12.5, weight: .medium))
+            .foregroundStyle(Theme.text)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 10)
+            .background(
+                Capsule().fill(.ultraThinMaterial)
+            )
+            .background(
+                Capsule().fill(Color(light: 0xFFFFFF, dark: 0x141C28).opacity(0.72))
+            )
+            .overlay(
+                Capsule().strokeBorder(
+                    LinearGradient(colors: [Theme.accent.opacity(0.35), Theme.stroke.opacity(0.5)],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing),
+                    lineWidth: 1
+                )
+            )
+            .shadow(color: .black.opacity(0.40), radius: 20, y: 10)
+            .shadow(color: Theme.accent.opacity(0.14), radius: 18, y: 0)
+    }
+}
+
+// MARK: - 侧边栏
+
+/// 侧栏：带文字标签与可展开分组（默认全部展开），顶层只保留 8 个分类入口
+struct Sidebar: View {
+    @EnvironmentObject private var state: AppState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// 手风琴模式：默认全部收起，最多同时展开一个分组；展开状态会记住
+    @AppStorage("expandedNavGroup") private var expandedGroup: String = ""
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(Array(NavTree.entries.enumerated()), id: \.element.id) { index, entry in
+                        entryView(entry)
+                        if index == 1 {
+                            Rectangle()
+                                .fill(Theme.stroke)
+                                .frame(height: 1)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 6)
+                        }
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.top, 4)
+                .padding(.bottom, 12)
+            }
+            // 底部轻微渐隐，提示列表还能继续滚动
+            .mask(
+                LinearGradient(
+                    stops: [
+                        .init(color: .black, location: 0),
+                        .init(color: .black, location: 0.93),
+                        .init(color: .clear, location: 0.995)
+                    ],
+                    startPoint: .top, endPoint: .bottom
+                )
+            )
+            diskFooter
+        }
+        .frame(width: 212)
+        // 磨砂玻璃侧栏：透出底层紫色渐变与氛围光
+        .background(
+            ZStack {
+                Rectangle().fill(.ultraThinMaterial)
+                Rectangle().fill(Theme.backgroundLift.opacity(0.22))
+            }
+            .ignoresSafeArea()
+        )
+        .overlay(alignment: .trailing) {
+            Rectangle().fill(Theme.stroke).frame(width: 1)
+        }
+        .onChange(of: state.module) { _, module in
+            // 通过快捷键等方式跳到折叠分组里的模块时，自动展开该分组（同时收起其他分组）
+            for entry in NavTree.entries {
+                if case .group(let group) = entry, group.modules.contains(module) {
+                    if expandedGroup != group.id {
+                        expandedGroup = group.id
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func entryView(_ entry: NavEntry) -> some View {
+        switch entry {
+        case .module(let module):
+            SidebarItem(module: module, isSelected: state.module == module, indent: 0) {
+                state.module = module
+            }
+        case .group(let group):
+            let isExpanded = expandedGroup == group.id
+            VStack(alignment: .leading, spacing: 2) {
+                SidebarGroupHeader(group: group, isExpanded: isExpanded) {
+                    // 手风琴切换：展开当前分组时自动收起其他分组
+                    expandedGroup = isExpanded ? "" : group.id
+                }
+                if isExpanded {
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(group.modules) { module in
+                            SidebarItem(module: module, isSelected: state.module == module, indent: 14) {
+                                state.module = module
+                            }
+                        }
+                    }
+                    // 只做原地淡入，避免子项从侧栏顶端滑入
+                    .transition(.opacity)
+                }
+            }
+            .animation(Motion.easeInOut(0.2, reduceMotion: reduceMotion), value: expandedGroup)
+        }
+    }
+
+    private var header: some View {
+        HStack(spacing: 10) {
+            Image(nsImage: AppInfo.icon)
+                .resizable()
+                .interpolation(.high)
+                .frame(width: 32, height: 32)
+                .shadow(color: Color(hex: 0xC13BFF).opacity(0.45), radius: 8, y: 2)
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text("CleanOurMac")
+                    .font(.display(13.5, weight: .bold))
+                    .foregroundStyle(Theme.text)
+                Text(AppInfo.versionText)
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundStyle(Theme.textFaint)
+            }
+            Spacer()
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 34)
+        .padding(.bottom, 14)
+    }
+
+    private var diskFooter: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(state.disk.usedRatio > 0.85 ? Theme.warn : Theme.accent)
+                    .frame(width: 6, height: 6)
+                    .shadow(color: (state.disk.usedRatio > 0.85 ? Theme.warn : Theme.accent).opacity(0.7), radius: 4)
+                Text(L("磁盘空间"))
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(Theme.textDim)
+                Spacer()
+                Text("\(Int(state.disk.usedRatio * 100))%")
+                    .font(.numeric(12, weight: .bold))
+                    .foregroundStyle(state.disk.usedRatio > 0.85 ? Theme.warn : Theme.accent)
+            }
+            MeterBar(value: state.disk.usedRatio,
+                     gradient: state.disk.usedRatio > 0.85 ? Theme.warmGradient : Theme.accentGradient,
+                     height: 5,
+                     label: L("磁盘空间"))
+            Text(L("剩余 {0} / 共 {1}", [String(describing: (Format.bytes(state.disk.free))), String(describing: (Format.bytes(state.disk.total)))]))
+                .font(.system(size: 10))
+                .foregroundStyle(Theme.textFaint)
+        }
+        .card(padding: 12, radius: 14)
+        .padding(.horizontal, 12)
+        .padding(.bottom, 14)
+    }
+}
+
+/// 分组标题：可点击展开 / 收起子项
+private struct SidebarGroupHeader: View {
+    let group: NavGroup
+    let isExpanded: Bool
+    let action: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(group.tint.opacity(0.22))
+                    Image(systemName: group.icon)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(group.tint)
+                }
+                .frame(width: 20, height: 20)
+
+                Text(group.title)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(Theme.textDim)
+
+                Spacer()
+
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(Theme.textFaint)
+                    .rotationEffect(.degrees(isExpanded ? 0 : -90))
+                    .animation(Motion.easeInOut(0.18, reduceMotion: reduceMotion), value: isExpanded)
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 7)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(hovering ? Theme.surface(0.06) : .clear)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(group.title)
+        .accessibilityLabel(Text(group.title))
+        .accessibilityValue(Text(isExpanded ? L("已展开") : L("已收起")))
+        .accessibilityAddTraits(.isHeader)
+    }
+}
+
+private struct SidebarItem: View {
+    let module: Module
+    let isSelected: Bool
+    var indent: CGFloat = 0
+    let action: () -> Void
+
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 9) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(isSelected ? AnyShapeStyle(Color.white.opacity(0.24)) : AnyShapeStyle(module.tintGradient))
+                    Image(systemName: module.icon)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Color.white)
+                }
+                .frame(width: 24, height: 24)
+                .shadow(color: isSelected ? .clear : module.tint.opacity(0.35), radius: 4, y: 2)
+
+                Text(module.title)
+                    .font(.system(size: 12.5, weight: isSelected ? .semibold : .regular))
+                    .foregroundStyle(isSelected ? Color.white : Theme.textDim)
+                    .lineLimit(1)
+
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 6.5)
+            .padding(.leading, indent)
+            .background {
+                if isSelected {
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .fill(Theme.accentGradient)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                .strokeBorder(Color.white.opacity(0.35), lineWidth: 1)
+                        )
+                        .shadow(color: Color(hex: 0xC13BFF).opacity(0.55), radius: 10, y: 3)
+                } else if hovering {
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .fill(Theme.surface(0.06))
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.14), value: hovering)
+        .help(module.title)
+        .accessibilityLabel(Text(module.title))
+        .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+    }
+}
+
+/// 允许拖动窗口空白处移动窗口，弥补隐藏标题栏后没有拖拽区的问题
+private struct WindowDragConfigurator: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        DispatchQueue.main.async {
+            view.window?.isMovableByWindowBackground = true
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        DispatchQueue.main.async {
+            nsView.window?.isMovableByWindowBackground = true
+        }
+    }
+}

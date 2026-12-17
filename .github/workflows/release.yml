@@ -1,0 +1,58 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Download Sparkle release tools
+        run: |
+          mkdir -p "$RUNNER_TEMP/sparkle-tools"
+          curl -fsSL -o "$RUNNER_TEMP/Sparkle.tar.xz" \
+            "https://github.com/sparkle-project/Sparkle/releases/download/2.11.0/Sparkle-2.11.0.tar.xz"
+          tar -xf "$RUNNER_TEMP/Sparkle.tar.xz" -C "$RUNNER_TEMP/sparkle-tools" ./bin
+          chmod +x "$RUNNER_TEMP/sparkle-tools/bin/"*
+          ls -l "$RUNNER_TEMP/sparkle-tools/bin"
+
+      - name: Prepare EdDSA signing key
+        env:
+          SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
+        run: |
+          if [ -z "$SPARKLE_ED_PRIVATE_KEY" ]; then
+            echo "缺少仓库 Secret：SPARKLE_ED_PRIVATE_KEY（见 RELEASE.md）" >&2
+            exit 1
+          fi
+          printf '%s' "$SPARKLE_ED_PRIVATE_KEY" > "$RUNNER_TEMP/sparkle_ed_private_key"
+          chmod 600 "$RUNNER_TEMP/sparkle_ed_private_key"
+
+      - name: Build DMG and Sparkle appcast
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          VERSION="${TAG#v}"
+          FEED_URL="https://github.com/${{ github.repository }}/releases/latest/download/appcast.xml" \
+          SIGN_IDENTITY="-" SKIP_NOTARIZE=1 \
+          SPARKLE_KEY_FILE="$RUNNER_TEMP/sparkle_ed_private_key" \
+          SPARKLE_TOOLS_DIR="$RUNNER_TEMP/sparkle-tools/bin" \
+          ./scripts/release.sh "$VERSION" "${GITHUB_RUN_NUMBER}"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          VERSION="${TAG#v}"
+          gh release create "$TAG" "dist/CleanOurMac-${VERSION}.dmg" dist/appcast.xml \
+            --title "CleanOurMac ${VERSION}" --generate-notes

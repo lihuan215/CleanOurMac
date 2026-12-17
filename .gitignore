@@ -1,0 +1,31 @@
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Xcode 工程由 xcodegen 根据 project.yml 生成，不纳入版本管理
+CleanOurMac.xcodeproj/
+
+# 构建产物与发布产物
+build/
+DerivedData/
+dist/
+*.xcarchive
+*.xcresult
+*.dmg
+*.pkg
+*.zip
+xcuserdata/
+*.xcuserstate
+
+# Swift Package Manager
+.build/
+.swiftpm/
+.swiftpm/xcode/
+
+# 本地密钥与草稿
+.env
+*.key
+sparkle_ed_private_key
+.swiftlintcache

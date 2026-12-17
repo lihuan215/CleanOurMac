@@ -1,0 +1,2 @@
+/* 权限说明本地化 */
+"NSAppleEventsUsageDescription" = "CleanOurMac 需要通过 System Events 读取和管理登录项，并在执行系统维护命令时请求管理员授权。";
