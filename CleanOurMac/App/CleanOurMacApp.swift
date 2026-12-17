@@ -50,19 +50,19 @@ struct AppCommands: Commands {
         CommandMenu(L("前往")) {
             moduleButton(L("概览"), .dashboard, key: "1")
             moduleButton(L("智能扫描"), .smartCare, key: "2")
-            moduleButton(L("清理"), .cleanup, key: "3")
+            moduleButton(L("系统垃圾"), .cleanup, key: "3")
             moduleButton(L("大文件"), .largeFiles, key: "4")
             moduleButton(L("重复文件"), .duplicates, key: "5")
             moduleButton(L("相似图片"), .similarImages, key: "6")
             moduleButton(L("隐私清理"), .privacy, key: "7")
-            moduleButton(L("卸载"), .uninstaller, key: "8")
+            moduleButton(L("应用卸载"), .uninstaller, key: "8")
             moduleButton(L("应用更新"), .updater, key: "9")
             Divider()
             moduleButton(L("邮件附件"), .mailAttachments)
             moduleButton(L("登录项"), .loginItems)
             moduleButton(L("扩展"), .extensions)
-            moduleButton(L("空间分析"), .spaceLens)
-            moduleButton(L("优化"), .optimize)
+            moduleButton(L("磁盘分析"), .spaceLens)
+            moduleButton(L("系统维护"), .optimize)
             moduleButton(L("系统状态"), .status)
             moduleButton(L("活动记录"), .activity)
         }
@@ -127,8 +127,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 启动 Sparkle 自更新（单元测试与静默计划清理不启动）
         _ = AppUpdater.shared
 
-        // 菜单栏指标根据偏好决定是否常驻采样
-        MenuBarMetrics.shared.setEnabled(Preferences.shared.menuBarShowsMetrics)
+        // 每天最多一次的后台更新检查与本地通知提醒
+        Task { await UpdateBackgroundCheck.checkIfDue() }
+
+        // 菜单栏指标根据偏好决定是否常驻采样（与系统状态页共享同一个采样器）
+        StatusModel.shared.setMenuBarEnabled(Preferences.shared.menuBarShowsMetrics)
 
         // 计划任务自愈：应用换了安装位置或登陆项被删掉时自动重装
         Task { @MainActor in

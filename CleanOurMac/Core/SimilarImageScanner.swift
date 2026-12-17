@@ -1,7 +1,10 @@
 import Foundation
+import AppKit
 import Vision
 import ImageIO
 import CoreGraphics
+import CryptoKit
+import Photos
 
 /// 相似图片组中的一张图片
 struct SimilarFile: Identifiable, Hashable {
@@ -10,6 +13,8 @@ struct SimilarFile: Identifiable, Hashable {
     let modified: Date?
     let width: Int
     let height: Int
+    /// 清晰度评分（拉普拉斯方差），越高越清晰
+    var sharpness: Double = 0
 
     var id: String { url.path }
     var name: String { url.lastPathComponent }
@@ -78,6 +83,31 @@ enum SimilarImageScanner {
         let print: VNFeaturePrintObservation
     }
 
+    /// 并发提取特征时的线程安全收集器
+    private final class FeatureCollector {
+        private let lock = NSLock()
+        private var storage: [Entry?]
+        private var finished = 0
+
+        init(count: Int) {
+            storage = Array(repeating: nil, count: count)
+        }
+
+        func record(_ entry: Entry?, at index: Int) -> Int {
+            lock.lock()
+            defer { lock.unlock() }
+            storage[index] = entry
+            finished += 1
+            return finished
+        }
+
+        var entries: [Entry] {
+            lock.lock()
+            defer { lock.unlock() }
+            return storage.compactMap { $0 }
+        }
+    }
+
     private static func perform(
         roots: [URL],
         options: Options,
@@ -89,16 +119,28 @@ enum SimilarImageScanner {
         guard files.count > 1 else { return [] }
 
         report(L("正在提取图片特征…"), 0.08)
-        var entries: [Entry] = []
-        for (index, file) in files.enumerated() {
-            if ScanToken.cancelled(token) { break }
-            autoreleasepool {
-                guard let print = featurePrint(for: file.url) else { return }
-                entries.append(Entry(file: file, print: print))
+        let collector = FeatureCollector(count: files.count)
+        let collected = files
+        DispatchQueue.concurrentPerform(iterations: collected.count) { index in
+            if ScanToken.cancelled(token) {
+                _ = collector.record(nil, at: index)
+                return
             }
-            let ratio = 0.08 + 0.55 * (Double(index + 1) / Double(files.count))
-            report(L("正在提取图片特征…"), min(0.63, ratio))
+            var entry: Entry?
+            autoreleasepool {
+                if let analysis = analyze(url: collected[index].url) {
+                    var file = collected[index]
+                    file.sharpness = analysis.sharpness
+                    entry = Entry(file: file, print: analysis.print)
+                }
+            }
+            let finished = collector.record(entry, at: index)
+            if finished % 8 == 0 || finished == collected.count {
+                let ratio = 0.08 + 0.55 * (Double(finished) / Double(collected.count))
+                report(L("正在提取图片特征…"), min(0.63, ratio))
+            }
         }
+        let entries = collector.entries
         guard entries.count > 1 else { return [] }
 
         report(L("正在比对相似度…"), 0.65)
@@ -126,13 +168,16 @@ enum SimilarImageScanner {
 
         let groups: [SimilarGroup] = buckets.values
             .filter { $0.count > 1 }
-            .enumerated()
-            .map { offset, items in
+            .map { items in
                 let sorted = items.sorted {
+                    if abs($0.sharpness - $1.sharpness) > 0.01 { return $0.sharpness > $1.sharpness }
                     if $0.pixels == $1.pixels { return $0.size > $1.size }
                     return $0.pixels > $1.pixels
                 }
-                return SimilarGroup(id: "similar-\(offset)", files: sorted)
+                // 用成员路径的哈希生成稳定分组 ID，避免重扫后字典遍历顺序变化导致 ID 漂移
+                let key = sorted.map { $0.url.path }.sorted().joined(separator: "|")
+                let digest = SHA256.hash(data: Data(key.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
+                return SimilarGroup(id: "similar-\(digest)", files: sorted)
             }
             .sorted {
                 if $0.wasted == $1.wasted { return $0.files.count > $1.files.count }
@@ -201,7 +246,7 @@ enum SimilarImageScanner {
         return (width, height)
     }
 
-    private static func featurePrint(for url: URL) -> VNFeaturePrintObservation? {
+    private static func analyze(url: URL) -> (print: VNFeaturePrintObservation, sharpness: Double)? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -211,15 +256,312 @@ enum SimilarImageScanner {
         guard let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
             return nil
         }
+        guard let print = featurePrint(for: thumbnail) else { return nil }
+        return (print, sharpnessScore(of: thumbnail))
+    }
 
+    private static func featurePrint(for cgImage: CGImage) -> VNFeaturePrintObservation? {
         let request = VNGenerateImageFeaturePrintRequest()
         request.imageCropAndScaleOption = .scaleFill
-        let handler = VNImageRequestHandler(cgImage: thumbnail, options: [:])
+        let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
         guard (try? handler.perform([request])) != nil,
               let observation = request.results?.first as? VNFeaturePrintObservation else {
             return nil
         }
         return observation
+    }
+
+    /// 拉普拉斯方差作为清晰度评分：边缘越锐利方差越大
+    static func sharpnessScore(of image: CGImage) -> Double {
+        let width = 64
+        let height = 64
+        var pixels = [UInt8](repeating: 0, count: width * height)
+        guard let context = CGContext(data: &pixels, width: width, height: height,
+                                      bitsPerComponent: 8, bytesPerRow: width,
+                                      space: CGColorSpaceCreateDeviceGray(),
+                                      bitmapInfo: CGImageAlphaInfo.none.rawValue) else {
+            return 0
+        }
+        context.interpolationQuality = .low
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        var sum = 0.0
+        var sumSq = 0.0
+        var count = 0.0
+        for y in 1..<(height - 1) {
+            for x in 1..<(width - 1) {
+                let index = y * width + x
+                let value = Double(pixels[index - 1]) + Double(pixels[index + 1])
+                    + Double(pixels[index - width]) + Double(pixels[index + width])
+                    - 4 * Double(pixels[index])
+                sum += value
+                sumSq += value * value
+                count += 1
+            }
+        }
+        guard count > 0 else { return 0 }
+        let mean = sum / count
+        return max(0, sumSq / count - mean * mean)
+    }
+}
+
+/// 照片图库中的一张照片
+struct PhotoAssetItem: Identifiable, Hashable {
+    let id: String
+    let created: Date?
+    let width: Int
+    let height: Int
+    /// 清晰度评分（拉普拉斯方差），越高越清晰
+    var sharpness: Double = 0
+
+    var pixels: Int { width * height }
+}
+
+struct PhotoSimilarGroup: Identifiable {
+    let id: String
+    /// 已按分辨率与时间排序，第一张为推荐保留
+    let assets: [PhotoAssetItem]
+
+    var best: PhotoAssetItem { assets[0] }
+    var wastedCount: Int { max(0, assets.count - 1) }
+}
+
+/// 照片图库（Photos.app）相似照片扫描：
+/// - 通过 PhotoKit 读取图库，需要用户授权
+/// - 删除通过 `PHAssetChangeRequest.deleteAssets` 移入系统「最近删除」，30 天内可恢复
+enum PhotoLibraryScanner {
+    struct Options {
+        var maxAssets = 800
+        /// 特征距离阈值，越小越严格
+        var threshold: Float = 0.32
+    }
+
+    static var authorizationStatus: PHAuthorizationStatus {
+        PHPhotoLibrary.authorizationStatus(for: .readWrite)
+    }
+
+    static func requestAuthorization() async -> PHAuthorizationStatus {
+        let current = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        if current != .notDetermined { return current }
+        return await withCheckedContinuation { continuation in
+            PHPhotoLibrary.requestAuthorization(for: .readWrite) { status in
+                continuation.resume(returning: status)
+            }
+        }
+    }
+
+    static func scan(
+        options: Options = Options(),
+        token: ScanToken? = nil,
+        progress: @escaping (Double) -> Void
+    ) async -> [PhotoSimilarGroup] {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let groups = perform(options: options, token: token) { ratio in
+                    DispatchQueue.main.async { progress(ratio) }
+                }
+                continuation.resume(returning: groups)
+            }
+        }
+    }
+
+    // MARK: - 流程
+
+    private struct Entry {
+        let asset: PhotoAssetItem
+        let print: VNFeaturePrintObservation
+    }
+
+    private final class Collector {
+        private let lock = NSLock()
+        private var storage: [Entry?]
+        private var finished = 0
+
+        init(count: Int) { storage = Array(repeating: nil, count: count) }
+
+        func record(_ entry: Entry?, at index: Int) -> Int {
+            lock.lock()
+            defer { lock.unlock() }
+            storage[index] = entry
+            finished += 1
+            return finished
+        }
+
+        var entries: [Entry] {
+            lock.lock()
+            defer { lock.unlock() }
+            return storage.compactMap { $0 }
+        }
+    }
+
+    private static func perform(
+        options: Options,
+        token: ScanToken?,
+        report: @escaping (Double) -> Void
+    ) -> [PhotoSimilarGroup] {
+        report(0.02)
+        let fetchOptions = PHFetchOptions()
+        fetchOptions.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+        let result = PHAsset.fetchAssets(with: .image, options: fetchOptions)
+        var assets: [PHAsset] = []
+        result.enumerateObjects { asset, _, stop in
+            if ScanToken.cancelled(token) || assets.count >= options.maxAssets {
+                stop.pointee = true
+                return
+            }
+            guard asset.pixelWidth > 0, asset.pixelHeight > 0 else { return }
+            assets.append(asset)
+        }
+        guard assets.count > 1 else {
+            report(1)
+            return []
+        }
+
+        report(0.08)
+        let collector = Collector(count: assets.count)
+        DispatchQueue.concurrentPerform(iterations: assets.count) { index in
+            if ScanToken.cancelled(token) {
+                _ = collector.record(nil, at: index)
+                return
+            }
+            let asset = assets[index]
+            var entry: Entry?
+            autoreleasepool {
+                if let image = synchronousImage(for: asset, targetSize: CGSize(width: 256, height: 256)),
+                   let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
+                   let print = featurePrint(for: cgImage) {
+                    entry = Entry(
+                        asset: PhotoAssetItem(
+                            id: asset.localIdentifier,
+                            created: asset.creationDate,
+                            width: asset.pixelWidth,
+                            height: asset.pixelHeight,
+                            sharpness: SimilarImageScanner.sharpnessScore(of: cgImage)
+                        ),
+                        print: print
+                    )
+                }
+            }
+            let finished = collector.record(entry, at: index)
+            if finished % 8 == 0 || finished == assets.count {
+                report(min(0.63, 0.08 + 0.55 * Double(finished) / Double(assets.count)))
+            }
+        }
+
+        let entries = collector.entries
+        guard entries.count > 1 else {
+            report(1)
+            return []
+        }
+
+        var union = UnionFind(count: entries.count)
+        for i in 0..<entries.count {
+            if ScanToken.cancelled(token) { break }
+            for j in (i + 1)..<entries.count {
+                if ScanToken.cancelled(token) { break }
+                var distance: Float = 0
+                guard (try? entries[i].print.computeDistance(&distance, to: entries[j].print)) != nil else { continue }
+                if distance < options.threshold {
+                    union.join(i, j)
+                }
+            }
+            if i % 20 == 0 {
+                report(min(0.99, 0.65 + 0.34 * Double(i) / Double(entries.count)))
+            }
+        }
+
+        var buckets: [Int: [PhotoAssetItem]] = [:]
+        for index in entries.indices {
+            buckets[union.find(index), default: []].append(entries[index].asset)
+        }
+
+        let groups: [PhotoSimilarGroup] = buckets.values
+            .filter { $0.count > 1 }
+            .map { items in
+                let sorted = items.sorted {
+                    if abs($0.sharpness - $1.sharpness) > 0.01 { return $0.sharpness > $1.sharpness }
+                    if $0.pixels == $1.pixels {
+                        return ($0.created ?? .distantPast) > ($1.created ?? .distantPast)
+                    }
+                    return $0.pixels > $1.pixels
+                }
+                let key = sorted.map(\.id).sorted().joined(separator: "|")
+                let digest = SHA256.hash(data: Data(key.utf8)).prefix(8)
+                    .map { String(format: "%02x", $0) }.joined()
+                return PhotoSimilarGroup(id: "photos-\(digest)", assets: sorted)
+            }
+            .sorted {
+                if $0.assets.count == $1.assets.count { return $0.best.pixels > $1.best.pixels }
+                return $0.assets.count > $1.assets.count
+            }
+
+        report(1)
+        return groups
+    }
+
+    private static func synchronousImage(for asset: PHAsset, targetSize: CGSize) -> NSImage? {
+        let options = PHImageRequestOptions()
+        options.isSynchronous = true
+        options.deliveryMode = .highQualityFormat
+        options.resizeMode = .fast
+        options.isNetworkAccessAllowed = false
+        var output: NSImage?
+        PHImageManager.default().requestImage(
+            for: asset, targetSize: targetSize, contentMode: .aspectFill, options: options
+        ) { image, _ in
+            output = image
+        }
+        return output
+    }
+
+    private static func featurePrint(for cgImage: CGImage) -> VNFeaturePrintObservation? {
+        let request = VNGenerateImageFeaturePrintRequest()
+        request.imageCropAndScaleOption = .scaleFill
+        let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
+        guard (try? handler.perform([request])) != nil,
+              let observation = request.results?.first as? VNFeaturePrintObservation else {
+            return nil
+        }
+        return observation
+    }
+
+    // MARK: - 缩略图与删除
+
+    static func loadThumbnail(for identifier: String, targetSize: CGSize) async -> NSImage? {
+        await withCheckedContinuation { continuation in
+            let fetch = PHAsset.fetchAssets(withLocalIdentifiers: [identifier], options: nil)
+            guard let asset = fetch.firstObject else {
+                continuation.resume(returning: nil)
+                return
+            }
+            let options = PHImageRequestOptions()
+            options.deliveryMode = .highQualityFormat
+            options.resizeMode = .fast
+            options.isNetworkAccessAllowed = false
+            PHImageManager.default().requestImage(
+                for: asset, targetSize: targetSize, contentMode: .aspectFill, options: options
+            ) { image, _ in
+                continuation.resume(returning: image)
+            }
+        }
+    }
+
+    /// 删除照片：由系统弹窗确认后移入「最近删除」，不是永久删除
+    static func delete(assetIDs: [String]) async -> (ok: Bool, message: String?) {
+        guard !assetIDs.isEmpty else { return (true, nil) }
+        var assets: [PHAsset] = []
+        let fetch = PHAsset.fetchAssets(withLocalIdentifiers: assetIDs, options: nil)
+        fetch.enumerateObjects { asset, _, _ in assets.append(asset) }
+        guard !assets.isEmpty else { return (false, L("所选照片已不存在")) }
+        return await withCheckedContinuation { continuation in
+            PHPhotoLibrary.shared().performChanges({
+                PHAssetChangeRequest.deleteAssets(assets as NSArray)
+            }, completionHandler: { success, error in
+                continuation.resume(returning: (
+                    success,
+                    success ? nil : (error?.localizedDescription ?? L("删除失败"))
+                ))
+            })
+        }
     }
 }
 

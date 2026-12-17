@@ -1,51 +1,6 @@
 import SwiftUI
 import AppKit
 
-/// 菜单栏常驻指标：菜单栏文字与弹出面板共用同一份采样数据
-@MainActor
-final class MenuBarMetrics: ObservableObject {
-    static let shared = MenuBarMetrics()
-
-    @Published private(set) var cpu: Double = 0
-    @Published private(set) var memory: Double = 0
-    @Published private(set) var netDown: Double = 0
-    @Published private(set) var netUp: Double = 0
-
-    private let sampler = SystemSampler()
-    private var timer: Timer?
-
-    private init() {}
-
-    /// 菜单栏文字：CPU · 内存 · 实时网速
-    var barText: String {
-        L("CPU {0}% · 内存 {1}% · ↓{2} ↑{3}", [String(describing: (Int(cpu * 100))), String(describing: (Int(memory * 100))), String(describing: (Format.rate(netDown))), String(describing: (Format.rate(netUp)))])
-    }
-
-    /// 跟随偏好开关启停采样，关闭后不后台空转
-    func setEnabled(_ enabled: Bool) {
-        if enabled {
-            guard timer == nil else { return }
-            _ = sampler.cpuUsage()   // 预热，第一次差值本身没有意义
-            _ = sampler.networkSpeed()
-            tick()
-            timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
-                Task { @MainActor in self?.tick() }
-            }
-        } else {
-            timer?.invalidate()
-            timer = nil
-        }
-    }
-
-    private func tick() {
-        cpu = sampler.cpuUsage()
-        memory = sampler.memoryUsage().ratio
-        let speed = sampler.networkSpeed()
-        netDown = speed.down
-        netUp = speed.up
-    }
-}
-
 @MainActor
 final class MenuBarModel: ObservableObject {
     @Published var cleaning = false
@@ -54,26 +9,68 @@ final class MenuBarModel: ObservableObject {
     @Published var lastFailures = 0
     @Published var errorText: String?
 
+    /// 等待用户确认的扫描结果
+    @Published var pendingCount = 0
+    @Published var pendingSize: Int64 = 0
+    @Published var pendingContainsTrash = false
+    @Published var hasPendingConfirm = false
+    private var pendingPlan: QuickClean.Plan?
+
     func quickClean(state: AppState) async {
         guard !cleaning else { return }
         cleaning = true
         errorText = nil
         phase = L("正在检查可清理的内容…")
 
-        let outcome = await QuickClean.run { [weak self] progress in
+        let plan = await QuickClean.scanPlan { [weak self] progress in
             self?.phase = L("正在扫描 {0}（{1}/{2}）", [String(describing: (progress.currentRule)), String(describing: (progress.completed)), String(describing: (progress.total))])
         }
 
+        if Preferences.shared.confirmBeforeClean, !plan.entries.isEmpty {
+            pendingPlan = plan
+            pendingCount = plan.entries.count
+            pendingSize = plan.totalSize
+            pendingContainsTrash = plan.containsTrash
+            hasPendingConfirm = true
+            phase = ""
+            cleaning = false
+            return
+        }
+        await finish(plan, state: state)
+    }
+
+    func confirmPending(state: AppState) async {
+        guard let plan = pendingPlan else { return }
+        pendingPlan = nil
+        hasPendingConfirm = false
+        await finish(plan, state: state)
+    }
+
+    func cancelPending() {
+        pendingPlan = nil
+        hasPendingConfirm = false
+    }
+
+    private func finish(_ plan: QuickClean.Plan, state: AppState) async {
+        cleaning = true
+        phase = L("正在清理…")
+        let outcome = await QuickClean.execute(plan)
         lastFreed = outcome.report.preview ? nil : outcome.report.freed
         lastFailures = outcome.report.failures.count
         phase = ""
         cleaning = false
         state.refreshDisk()
 
-        if outcome.report.removedCount == 0 {
+        if outcome.report.preview {
+            errorText = outcome.scanned > 0
+                ? L("试运行：本可释放 {0}", [String(describing: (Format.bytes(outcome.report.freed)))])
+                : L("没有发现可清理的系统垃圾")
+        } else if outcome.report.removedCount == 0 {
             errorText = outcome.scanned > 0 ? L("没有可删除的条目，可能需要管理员权限") : L("没有发现可清理的系统垃圾")
         } else if outcome.report.failures.count > 0 {
             errorText = L("{0} 项因权限未能删除", [String(describing: (outcome.report.failures.count))])
+        } else {
+            errorText = nil
         }
     }
 }
@@ -81,7 +78,23 @@ final class MenuBarModel: ObservableObject {
 /// 菜单栏上的常驻标签：默认只显示应用图标，开启指标后再显示 CPU、内存与网速
 struct MenuBarLabel: View {
     @ObservedObject private var prefs = Preferences.shared
-    @ObservedObject private var metrics = MenuBarMetrics.shared
+    @ObservedObject private var monitor = StatusModel.shared
+
+    /// 菜单栏文字：按用户勾选的指标拼接
+    private var barText: String {
+        let metrics = monitor.metrics
+        var parts: [String] = []
+        if prefs.menuBarShowsCPU {
+            parts.append("CPU \(Int(metrics.cpu * 100))%")
+        }
+        if prefs.menuBarShowsMemory {
+            parts.append(L("内存 {0}%", [String(describing: (Int(metrics.memoryRatio * 100)))]))
+        }
+        if prefs.menuBarShowsNetwork {
+            parts.append("↓\(Format.rate(metrics.downSpeed)) ↑\(Format.rate(metrics.upSpeed))")
+        }
+        return parts.joined(separator: " · ")
+    }
 
     var body: some View {
         HStack(spacing: 5) {
@@ -91,8 +104,8 @@ struct MenuBarLabel: View {
                 .resizable()
                 .interpolation(.high)
                 .frame(width: 18, height: 18)
-            if prefs.menuBarShowsMetrics {
-                Text(metrics.barText)
+            if prefs.menuBarShowsMetrics, !barText.isEmpty {
+                Text(barText)
                     .font(.system(size: 11, weight: .medium).monospacedDigit())
             }
         }
@@ -104,7 +117,7 @@ struct MenuBarPanel: View {
     @EnvironmentObject private var state: AppState
     @Environment(\.openWindow) private var openWindow
     @ObservedObject private var prefs = Preferences.shared
-    @ObservedObject private var metrics = MenuBarMetrics.shared
+    @ObservedObject private var monitor = StatusModel.shared
     @StateObject private var model = MenuBarModel()
     @State private var panelWindow: NSWindow?
 
@@ -114,7 +127,8 @@ struct MenuBarPanel: View {
             Divider().overlay(Theme.stroke)
             VStack(spacing: 10) {
                 diskCard
-                if prefs.menuBarShowsMetrics {
+                if prefs.menuBarShowsMetrics,
+                   prefs.menuBarShowsCPU || prefs.menuBarShowsMemory || prefs.menuBarShowsNetwork {
                     metricsCard
                 }
                 cleanCard
@@ -128,6 +142,7 @@ struct MenuBarPanel: View {
         .background(PanelWindowProbe { window in
             if panelWindow !== window { panelWindow = window }
         })
+        .onAppear { state.refreshDisk() }
         .preferredColorScheme(.dark)
     }
 
@@ -175,28 +190,39 @@ struct MenuBarPanel: View {
     }
 
     private var metricsCard: some View {
-        HStack(spacing: 10) {
-            metricColumn(title: "CPU", value: "\(Int(metrics.cpu * 100))%", ratio: metrics.cpu)
-            Rectangle().fill(Theme.stroke).frame(width: 1, height: 24)
-            metricColumn(title: L("内存"), value: "\(Int(metrics.memory * 100))%", ratio: metrics.memory)
-            Rectangle().fill(Theme.stroke).frame(width: 1, height: 24)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(L("网络"))
-                    .font(.system(size: 9.5))
-                    .foregroundStyle(Theme.textFaint)
-                HStack(spacing: 6) {
-                    Image(systemName: "arrow.down")
-                        .font(.system(size: 8, weight: .bold))
-                        .foregroundStyle(Theme.accent)
-                    Text(Format.rate(metrics.netDown))
-                        .font(.numeric(9.5, weight: .medium))
-                        .foregroundStyle(Theme.textDim)
-                    Image(systemName: "arrow.up")
-                        .font(.system(size: 8, weight: .bold))
-                        .foregroundStyle(Theme.secondary)
-                    Text(Format.rate(metrics.netUp))
-                        .font(.numeric(9.5, weight: .medium))
-                        .foregroundStyle(Theme.textDim)
+        let metrics = monitor.metrics
+        return HStack(spacing: 10) {
+            if prefs.menuBarShowsCPU {
+                metricColumn(title: "CPU", value: "\(Int(metrics.cpu * 100))%", ratio: metrics.cpu)
+            }
+            if prefs.menuBarShowsCPU && (prefs.menuBarShowsMemory || prefs.menuBarShowsNetwork) {
+                Rectangle().fill(Theme.stroke).frame(width: 1, height: 24)
+            }
+            if prefs.menuBarShowsMemory {
+                metricColumn(title: L("内存"), value: "\(Int(metrics.memoryRatio * 100))%", ratio: metrics.memoryRatio)
+            }
+            if prefs.menuBarShowsMemory && prefs.menuBarShowsNetwork {
+                Rectangle().fill(Theme.stroke).frame(width: 1, height: 24)
+            }
+            if prefs.menuBarShowsNetwork {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(L("网络"))
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(Theme.textFaint)
+                    HStack(spacing: 6) {
+                        Image(systemName: "arrow.down")
+                            .font(.system(size: 8, weight: .bold))
+                            .foregroundStyle(Theme.accent)
+                        Text(Format.rate(metrics.downSpeed))
+                            .font(.numeric(9.5, weight: .medium))
+                            .foregroundStyle(Theme.textDim)
+                        Image(systemName: "arrow.up")
+                            .font(.system(size: 8, weight: .bold))
+                            .foregroundStyle(Theme.secondary)
+                        Text(Format.rate(metrics.upSpeed))
+                            .font(.numeric(9.5, weight: .medium))
+                            .foregroundStyle(Theme.textDim)
+                    }
                 }
             }
             Spacer(minLength: 0)
@@ -246,6 +272,33 @@ struct MenuBarPanel: View {
                         .truncationMode(.middle)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+            } else if model.hasPendingConfirm {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(L("将清理 {0} 项，约 {1}。", [String(describing: (model.pendingCount)), String(describing: (Format.bytes(model.pendingSize)))]))
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(Theme.text)
+                    if model.pendingContainsTrash {
+                        Text(L("其中的废纸篓内容会被永久删除，无法恢复。"))
+                            .font(.system(size: 9.5))
+                            .foregroundStyle(Theme.warn)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    HStack(spacing: 8) {
+                        Button {
+                            Task { await model.confirmPending(state: state) }
+                        } label: {
+                            Label(L("确认清理"), systemImage: "wand.and.stars")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(PrimaryButtonStyle(compact: true))
+                        Button {
+                            model.cancelPending()
+                        } label: {
+                            Text(L("取消"))
+                        }
+                        .buttonStyle(GhostButtonStyle(compact: true))
+                    }
+                }
             } else {
                 Button {
                     Task { await model.quickClean(state: state) }

@@ -120,58 +120,10 @@
     "risk": "safe",
     "paths": [
       "~/.npm/_cacache",
-      "~/Library/Caches/Yarn",
       "~/Library/pnpm/store",
-      "~/Library/Caches/Homebrew/*",
-      "~/Library/Caches/pip",
-      "~/Library/Caches/go-build",
       "~/.cargo/registry/cache",
       "~/.gradle/caches"
     ],
-    "kind": "entries",
-    "defaultSelected": true
-  },
-  {
-    "id": "safari-cache",
-    "name": "Safari 缓存",
-    "subtitle": "网页缓存与离线数据",
-    "icon": "safari",
-    "group": "浏览器",
-    "risk": "safe",
-    "paths": ["~/Library/Containers/com.apple.Safari/Data/Library/Caches/*"],
-    "kind": "entries",
-    "defaultSelected": true
-  },
-  {
-    "id": "chrome-cache",
-    "name": "Chrome 缓存",
-    "subtitle": "网页缓存与 GPU 缓存",
-    "icon": "globe",
-    "group": "浏览器",
-    "risk": "safe",
-    "paths": ["~/Library/Caches/Google/Chrome/*"],
-    "kind": "entries",
-    "defaultSelected": true
-  },
-  {
-    "id": "firefox-cache",
-    "name": "Firefox 缓存",
-    "subtitle": "网页缓存",
-    "icon": "flame",
-    "group": "浏览器",
-    "risk": "safe",
-    "paths": ["~/Library/Caches/Firefox/*"],
-    "kind": "entries",
-    "defaultSelected": true
-  },
-  {
-    "id": "mail-attachments",
-    "name": "邮件附件缓存",
-    "subtitle": "已下载的邮件附件副本",
-    "icon": "envelope",
-    "group": "应用缓存",
-    "risk": "safe",
-    "paths": ["~/Library/Containers/com.apple.mail/Data/Library/Mail Downloads/*"],
     "kind": "entries",
     "defaultSelected": true
   },

@@ -6,6 +6,7 @@ struct LargeFile: Identifiable, Hashable {
     let url: URL
     let size: Int64
     let modified: Date?
+    let lastAccessed: Date?
     let category: Category
 
     var id: String { url.path }
@@ -68,16 +69,22 @@ enum LargeFileScanner {
             .filter { FileManager.default.fileExists(atPath: $0.path) }
     }
 
+    struct ScanResult {
+        var files: [LargeFile] = []
+        /// 是否有目录因权限错误、条目上限或用户取消而未能完整扫描
+        var incomplete = false
+    }
+
     /// 扫描并返回按体积降序排列的结果
     static func scan(
         threshold: Int64,
         roots: [URL] = defaultRoots,
         token: ScanToken? = nil,
         progress: @escaping (Double) -> Void
-    ) async -> [LargeFile] {
-        guard !roots.isEmpty else { return [] }
+    ) async -> ScanResult {
+        guard !roots.isEmpty else { return ScanResult() }
 
-        return await withTaskGroup(of: [LargeFile].self) { group in
+        return await withTaskGroup(of: ScanResult.self) { group in
             for root in roots {
                 group.addTask {
                     // 文件枚举是阻塞调用，放到独立线程避免占用协作线程池
@@ -87,36 +94,49 @@ enum LargeFileScanner {
                 }
             }
 
-            var files: [LargeFile] = []
+            var result = ScanResult()
             var finished = 0
             for await batch in group {
                 finished += 1
-                files.append(contentsOf: batch)
+                result.files.append(contentsOf: batch.files)
+                result.incomplete = result.incomplete || batch.incomplete
                 let ratio = Double(finished) / Double(roots.count)
                 DispatchQueue.main.async { progress(ratio) }
             }
-            return files.sorted { $0.size > $1.size }
+            result.files.sort { $0.size > $1.size }
+            return result
         }
     }
 
-    private static func collect(under root: URL, threshold: Int64, token: ScanToken?) -> [LargeFile] {
-        guard !MediaLibraryGuard.isProtected(root) else { return [] }
+    private static func collect(under root: URL, threshold: Int64, token: ScanToken?) -> ScanResult {
+        var result = ScanResult()
+        guard !MediaLibraryGuard.isProtected(root) else { return result }
         let keys: [URLResourceKey] = [
             .isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey, .isPackageKey,
-            .totalFileAllocatedSizeKey, .fileSizeKey, .contentModificationDateKey
+            .totalFileAllocatedSizeKey, .fileSizeKey, .contentModificationDateKey, .contentAccessDateKey
         ]
+        let flags = ScanFlags()
         guard let enumerator = FileManager.default.enumerator(
             at: root,
             includingPropertiesForKeys: keys,
             options: [.skipsHiddenFiles, .skipsPackageDescendants],
-            errorHandler: { _, _ in true }
-        ) else { return [] }
+            errorHandler: { _, _ in
+                // 权限错误或目录不可读：标记结果不完整
+                flags.incomplete = true
+                return true
+            }
+        ) else {
+            result.incomplete = true
+            return result
+        }
 
-        var files: [LargeFile] = []
         var visited = 0
 
         while let url = enumerator.nextObject() as? URL {
-            if ScanToken.cancelled(token) { break }
+            if ScanToken.cancelled(token) {
+                flags.incomplete = true
+                break
+            }
             if MediaLibraryGuard.isProtected(url) {
                 enumerator.skipDescendants()
                 continue
@@ -124,8 +144,14 @@ enum LargeFileScanner {
             if ExclusionStore.shared.isExcluded(url) { continue }
             visited += 1
             // 单个根目录最多检查 5 万个条目，避免异常目录结构拖垮扫描
-            if visited > 50_000 { break }
-            guard let values = try? url.resourceValues(forKeys: Set(keys)) else { continue }
+            if visited > 50_000 {
+                flags.incomplete = true
+                break
+            }
+            guard let values = try? url.resourceValues(forKeys: Set(keys)) else {
+                flags.incomplete = true
+                continue
+            }
             if values.isSymbolicLink == true {
                 enumerator.skipDescendants()
                 continue
@@ -134,11 +160,17 @@ enum LargeFileScanner {
 
             let size = Int64(values.totalFileAllocatedSize ?? values.fileSize ?? 0)
             guard size >= threshold else { continue }
-            files.append(LargeFile(url: url, size: size,
-                                   modified: values.contentModificationDate,
-                                   category: category(for: url)))
+            result.files.append(LargeFile(url: url, size: size,
+                                          modified: values.contentModificationDate,
+                                          lastAccessed: values.contentAccessDate,
+                                          category: category(for: url)))
         }
-        return files
+        result.incomplete = result.incomplete || flags.incomplete
+        return result
+    }
+
+    private final class ScanFlags {
+        var incomplete = false
     }
 
     /// 依据文件类型归类

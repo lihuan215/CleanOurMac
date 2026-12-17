@@ -1,5 +1,6 @@
 import Foundation
 import AppKit
+import CoreServices
 
 struct InstalledApp: Identifiable, Hashable {
     let url: URL
@@ -8,6 +9,10 @@ struct InstalledApp: Identifiable, Hashable {
     let version: String
     let modified: Date?
     var size: Int64
+    /// 安装时间（取 bundle 创建时间，作为“安装于”展示；缺失时回退到修改时间）
+    var installed: Date? = nil
+    /// 最近使用时间（Spotlight 元数据，缺失时为 nil）
+    var lastUsed: Date? = nil
 
     var id: String { url.path }
 
@@ -156,10 +161,16 @@ enum AppScanner {
         let version = (plist["CFBundleShortVersionString"] as? String)
             ?? (plist["CFBundleVersion"] as? String)
             ?? "—"
-        let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+        let dateValues = try? url.resourceValues(forKeys: [.contentModificationDateKey, .creationDateKey])
+        let modified = dateValues?.contentModificationDate
+        let installed = dateValues?.creationDate ?? modified
+        let lastUsed = MDItemCreateWithURL(kCFAllocatorDefault, url as CFURL).flatMap {
+            MDItemCopyAttribute($0, kMDItemLastUsedDate) as? Date
+        }
 
         return InstalledApp(url: url, name: name, bundleID: bundleID,
-                            version: version, modified: modified, size: 0)
+                            version: version, modified: modified, size: 0, installed: installed,
+                            lastUsed: lastUsed)
     }
 
     /// 应用的真实显示名通常只写在 xx.lproj/InfoPlist.strings 里（如 WeChat.app 在中文下叫「微信」），

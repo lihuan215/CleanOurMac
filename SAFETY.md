@@ -24,7 +24,7 @@ CleanOurMac 的删除能力全部经过 `Cleaner` → `DeletionGuard`。任何�
 - **媒体资料库整体受保护**（`MediaLibraryGuard`）：照片图库、Music/TV 资料库与容器不会被扫描或删除
 - 允许删除的范围：
   - 白名单系统/库目录的子项：`~/.Trash`、`~/Downloads`、`~/Desktop`、`~/Documents`、`~/Pictures`、`~/Movies`、`~/Music`、`~/Applications`、`~/Library/Safari`、`~/Library/Mail`、`~/Library/Caches`、`~/Library/Logs`、`~/Library/Preferences`、`~/Library/Application Support`、`~/Library/Application Scripts`、`~/Library/Saved Application State`、`~/Library/Containers`、`~/Library/Group Containers`、`~/Library/HTTPStorages`、`~/Library/WebKit`、`~/Library/Cookies`、开发缓存子目录，以及 `/Applications`、`/Library/*` 对应位置与 `/private/var/db/receipts`
-  - 主目录下的普通目录（非隐藏、非 `Library`）的**子项**（供大文件、重复文件、相似图片、空间分析使用）；顶层目录本身（如 `~/Desktop`、`~/Documents`、`~/Downloads`）永不允许被删除
+  - 主目录下的普通目录（非隐藏、非 `Library`）的**子项**（供大文件、重复文件、相似图片、磁盘分析使用）；顶层目录本身（如 `~/Desktop`、`~/Documents`、`~/Downloads`）永不允许被删除
 - 白名单目录本身永远不会被删除，只能删除其子项
 - 登录项配置额外限制：`DeletionGuard.authorizeLaunchdPlist` 仅允许 `~/Library/LaunchAgents`、`/Library/LaunchAgents`、`/Library/LaunchDaemons` 下的**直接** `.plist` 文件
 

@@ -3,10 +3,32 @@ import AppKit
 
 @MainActor
 final class UninstallerModel: ObservableObject {
+    enum SortMode: String, CaseIterable, Identifiable {
+        case name, size, installed
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .name: return L("按名称")
+            case .size: return L("按体积")
+            case .installed: return L("按安装时间")
+            }
+        }
+    }
+
     @Published var apps: [InstalledApp] = []
     @Published var loading = true
     @Published var sizingProgress: Double = 0
     @Published var query = ""
+    @Published var sort: SortMode = .name
+    @Published var unusedOnly = false
+    @Published var batchMode = false
+    @Published var batchSelection: Set<String> = []
+    @Published var batchWorking = false
+    @Published var batchSummary: String?
+    /// 批量卸载中移到废纸篓的体积，用于提示清空废纸篓
+    @Published var batchTrashedBytes: Int64 = 0
     @Published var selectedID: String?
     @Published var leftovers: [ScanEntry] = []
     @Published var selectedLeftovers: Set<String> = []
@@ -27,13 +49,134 @@ final class UninstallerModel: ObservableObject {
     @Published var orphanScanned = false
     @Published var orphans: [OrphanResidue] = []
     @Published var selectedOrphans: Set<String> = []
+    @Published var orphanIncomplete = false
+    private var orphanToken: ScanToken?
+
+    /// 超过该天数未使用的应用会在「未使用」筛选中展示
+    static let unusedCutoffDays = 90
 
     var filtered: [InstalledApp] {
-        guard !query.isEmpty else { return apps }
-        return apps.filter {
-            $0.name.localizedCaseInsensitiveContains(query)
-            || $0.bundleID.localizedCaseInsensitiveContains(query)
+        var base = apps
+        if unusedOnly {
+            base = base.filter { isUnused($0) }
         }
+        if !query.isEmpty {
+            base = base.filter {
+                $0.name.localizedCaseInsensitiveContains(query)
+                || $0.bundleID.localizedCaseInsensitiveContains(query)
+            }
+        }
+        switch sort {
+        case .name:
+            return base.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        case .size:
+            return base.sorted { $0.size > $1.size }
+        case .installed:
+            return base.sorted {
+                ($0.installed ?? $0.modified ?? .distantPast) > ($1.installed ?? $1.modified ?? .distantPast)
+            }
+        }
+    }
+
+    /// 最近活动时间：优先 Spotlight 的最近使用时间，退回安装/修改时间
+    func activityDate(of app: InstalledApp) -> Date? {
+        app.lastUsed ?? app.installed ?? app.modified
+    }
+
+    func isUnused(_ app: InstalledApp) -> Bool {
+        guard let date = activityDate(of: app) else { return false }
+        let cutoff = Date().addingTimeInterval(-Double(Self.unusedCutoffDays) * 24 * 3600)
+        return date < cutoff
+    }
+
+    func toggleBatch(_ app: InstalledApp) {
+        if batchSelection.contains(app.id) {
+            batchSelection.remove(app.id)
+        } else {
+            batchSelection.insert(app.id)
+        }
+    }
+
+    func setBatchMode(_ enabled: Bool) {
+        batchMode = enabled
+        batchSelection = []
+    }
+
+    func selectAllVisibleForBatch() {
+        batchSelection.formUnion(filtered.map(\.id))
+    }
+
+    func clearBatchSelection() {
+        batchSelection = []
+    }
+
+    /// 批量卸载：仅移除应用本体（不自动勾选残留），残留可之后用残留扫描清理
+    func uninstallBatch() async {
+        guard !batchWorking, !working else { return }
+        let targets = apps.filter { batchSelection.contains($0.id) }
+        guard !targets.isEmpty else { return }
+        batchWorking = true
+        defer { batchWorking = false }
+        batchTrashedBytes = 0
+
+        var totalFreed: Int64 = 0
+        var trashedBytes: Int64 = 0
+        var removedCount = 0
+        var failures = 0
+        var restoreMap: [String: String] = [:]
+        var removedAppIDs = Set<String>()
+        var removedNames: [String] = []
+
+        for app in targets {
+            let report = await Cleaner.uninstall(app: app, leftovers: [], selectedLoginItemNames: nil)
+            if report.preview {
+                batchSummary = L("试运行：不会实际卸载应用")
+                return
+            }
+            totalFreed += report.freed
+            trashedBytes += report.trashedBytes
+            removedCount += report.removedCount
+            failures += report.failures.count
+            for (key, value) in report.trashMap {
+                restoreMap[key] = value
+            }
+            if report.removed.contains(app.url.path) {
+                removedAppIDs.insert(app.id)
+                removedNames.append(app.name)
+            }
+        }
+
+        guard !removedAppIDs.isEmpty else {
+            batchSummary = L("未能卸载所选应用")
+            return
+        }
+        apps.removeAll { removedAppIDs.contains($0.id) }
+        batchSelection.subtract(removedAppIDs)
+        if selectedID.map({ removedAppIDs.contains($0) }) == true {
+            selectedID = nil
+            leftovers = []
+            loginItems = []
+            selectedLeftovers = []
+            selectedLoginItems = []
+        }
+        HistoryStore.shared.append(ActivityRecord(
+            kind: .uninstall,
+            title: L("批量卸载 {0} 个应用", [String(describing: (removedAppIDs.count))]),
+            detail: L("已卸载：{0}；失败 {1} 项", [String(describing: (removedNames.joined(separator: L("、")))), String(describing: (failures))]),
+            freed: totalFreed,
+            itemCount: removedCount,
+            restoreMap: restoreMap.isEmpty ? nil : restoreMap
+        ))
+        batchTrashedBytes = trashedBytes
+        batchSummary = trashedBytes > 0
+            ? L("已卸载 {0} 个应用，约 {1} 已移到废纸篓", [
+                String(describing: (removedAppIDs.count)),
+                String(describing: (Format.bytes(trashedBytes)))
+            ])
+            : L("已卸载 {0} 个应用，释放 {1}", [
+                String(describing: (removedAppIDs.count)),
+                String(describing: (Format.bytes(totalFreed)))
+            ])
     }
 
     var selectedApp: InstalledApp? {
@@ -284,12 +427,23 @@ final class UninstallerModel: ObservableObject {
         loadingLeftovers = false
         orphanScanning = true
         orphanScanned = false
+        orphanIncomplete = false
+        let token = ScanToken()
+        orphanToken = token
 
-        let found = await Task.detached(priority: .userInitiated) { OrphanScanner.scan() }.value
+        let found = await Task.detached(priority: .userInitiated) {
+            OrphanScanner.scan(token: token)
+        }.value
         orphans = found
         selectedOrphans = []
         orphanScanning = false
         orphanScanned = true
+        orphanIncomplete = token.isCancelled
+        orphanToken = nil
+    }
+
+    func cancelOrphanScan() {
+        orphanToken?.cancel()
     }
 
     func toggleOrphan(_ residue: OrphanResidue) {
@@ -402,6 +556,7 @@ struct UninstallerView: View {
     @ObservedObject private var prefs = Preferences.shared
     @State private var fdaGranted = true
     @State private var confirmOrphanCleanup = false
+    @State private var confirmBatchUninstall = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -454,14 +609,31 @@ struct UninstallerView: View {
                    [String(describing: (model.selectedOrphans.count)),
                     String(describing: (model.selectedNameInferredCount))]))
         }
+        .alert(L("批量卸载选中的应用？"), isPresented: $confirmBatchUninstall) {
+            Button(L("取消"), role: .cancel) {}
+            Button(L("卸载"), role: .destructive) {
+                Task {
+                    await model.uninstallBatch()
+                    state.refreshDisk()
+                    state.refreshTrash()
+                    if let summary = model.batchSummary {
+                        state.showToast(summary, offerEmptyTrash: model.batchTrashedBytes > 0)
+                    }
+                }
+            }
+        } message: {
+            Text(L("将卸载选中的 {0} 个应用本体，不会自动删除残留文件；残留可在之后用「扫描已卸载残留」清理。",
+                   [String(describing: (model.batchSelection.count))]))
+        }
     }
 
     private func runOrphanClean() {
         Task {
             await model.cleanOrphans()
             state.refreshDisk()
+            state.refreshTrash()
             if let report = model.report {
-                state.showToast(report.freedSummary)
+                state.showToast(report.freedSummary, offerEmptyTrash: report.trashedBytes > 0)
             }
         }
     }
@@ -469,7 +641,7 @@ struct UninstallerView: View {
     private var header: some View {
         HStack(spacing: 16) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(L("卸载"))
+                Text(L("应用卸载"))
                     .font(.display(26, weight: .bold))
                     .foregroundStyle(Theme.text)
                 Text(L("移除应用本体，同时清理缓存、偏好与容器残留"))
@@ -477,6 +649,18 @@ struct UninstallerView: View {
                     .foregroundStyle(Theme.textFaint)
             }
             Spacer()
+            if !state.trash.isEmpty || !state.trash.accessible {
+                Button {
+                    state.requestEmptyTrash()
+                } label: {
+                    Label(L("清空废纸篓"), systemImage: "trash")
+                }
+                .buttonStyle(GhostButtonStyle(compact: true))
+                .help(state.trash.accessible ? L("永久删除废纸篓中的 {0} 项（约 {1}）", [
+                    String(describing: (state.trash.count)),
+                    String(describing: (Format.bytes(state.trash.size)))
+                ]) : L("清空废纸篓需要完全磁盘访问权限"))
+            }
             if model.loading || model.sizingProgress < 1 {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
@@ -495,13 +679,21 @@ struct UninstallerView: View {
         Task {
             await model.uninstall(app)
             state.refreshDisk()
+            state.refreshTrash()
             if let report = model.report {
                 if report.preview {
                     state.showToast(report.freedSummary)
                 } else if report.removed.contains(app.url.path) {
-                    state.showToast(L("已卸载 {0}，释放 {1}", [String(describing: (app.name)), String(describing: (Format.bytes(report.freed)))]))
+                    if report.trashedBytes > 0 {
+                        state.showToast(L("已卸载 {0}，约 {1} 已移到废纸篓", [
+                            String(describing: (app.name)),
+                            String(describing: (Format.bytes(report.trashedBytes)))
+                        ]), offerEmptyTrash: true)
+                    } else {
+                        state.showToast(L("已卸载 {0}，释放 {1}", [String(describing: (app.name)), String(describing: (Format.bytes(report.freed)))]))
+                    }
                 } else if !report.removed.isEmpty {
-                    state.showToast(L("已清理部分残留，应用本体未移除"))
+                    state.showToast(L("已清理部分残留，应用本体未移除"), offerEmptyTrash: report.trashedBytes > 0)
                 } else if !report.failures.isEmpty {
                     state.showToast(L("未能卸载 {0}", [String(describing: (app.name))]))
                 }
@@ -525,8 +717,49 @@ struct UninstallerView: View {
             .background(RoundedRectangle(cornerRadius: 9).fill(Theme.surface(0.06)))
             .padding(12)
 
+            HStack(spacing: 4) {
+                ForEach(UninstallerModel.SortMode.allCases) { mode in
+                    Button {
+                        model.sort = mode
+                    } label: {
+                        Text(mode.title)
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(model.sort == mode ? .white : Theme.textDim)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(
+                                Capsule().fill(model.sort == mode
+                                               ? AnyShapeStyle(Theme.accentGradient)
+                                               : AnyShapeStyle(Theme.surface(0.05)))
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 12)
+            .padding(.bottom, 8)
+
+            HStack(spacing: 8) {
+                Toggle(L("仅看 {0} 天未使用", [String(describing: (UninstallerModel.unusedCutoffDays))]), isOn: $model.unusedOnly)
+                    .toggleStyle(.checkbox)
+                    .font(.system(size: 10))
+                    .foregroundStyle(Theme.textDim)
+                Spacer(minLength: 0)
+                Button(model.batchMode ? L("退出批量") : L("批量选择")) {
+                    model.setBatchMode(!model.batchMode)
+                }
+                .buttonStyle(GhostButtonStyle(compact: true))
+            }
+            .padding(.horizontal, 12)
+            .padding(.bottom, 8)
+
             Button {
-                Task { await model.scanOrphans() }
+                if model.orphanScanning {
+                    model.cancelOrphanScan()
+                } else {
+                    Task { await model.scanOrphans() }
+                }
             } label: {
                 HStack(spacing: 9) {
                     Image(systemName: "sparkles")
@@ -538,7 +771,7 @@ struct UninstallerView: View {
                         Text(L("扫描已卸载残留"))
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(Theme.text)
-                        Text(L("应用已删除但数据还在"))
+                        Text(model.orphanScanning ? L("点击停止扫描") : L("应用已删除但数据还在"))
                             .font(.system(size: 9.5))
                             .foregroundStyle(Theme.textFaint)
                     }
@@ -568,13 +801,36 @@ struct UninstallerView: View {
                     ForEach(model.filtered) { app in
                         AppRow(app: app,
                                isSelected: model.selectedID == app.id,
-                               showPath: model.duplicateAppNames.contains(app.name.lowercased())) {
-                            Task { await model.select(app) }
+                               showPath: model.duplicateAppNames.contains(app.name.lowercased()),
+                               batchMode: model.batchMode,
+                               batchSelected: model.batchSelection.contains(app.id)) {
+                            if model.batchMode {
+                                model.toggleBatch(app)
+                            } else {
+                                Task { await model.select(app) }
+                            }
                         }
                     }
                 }
                 .padding(.horizontal, 8)
                 .padding(.bottom, 10)
+            }
+
+            if model.batchMode {
+                HStack(spacing: 8) {
+                    Text(L("已选 {0} 个", [String(describing: (model.batchSelection.count))]))
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(Theme.textFaint)
+                    Spacer(minLength: 0)
+                    Button(L("全选")) { model.selectAllVisibleForBatch() }
+                        .buttonStyle(GhostButtonStyle(compact: true))
+                    Button(L("卸载所选")) { confirmBatchUninstall = true }
+                        .buttonStyle(PrimaryButtonStyle(compact: true))
+                        .disabled(model.batchSelection.isEmpty || model.batchWorking)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .overlay(alignment: .top) { Rectangle().fill(Theme.stroke).frame(height: 1) }
             }
         }
         .frame(width: 330)
@@ -586,22 +842,30 @@ struct UninstallerView: View {
             orphanPane
         } else if let app = model.selectedApp {
             VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 14) {
-                    AppIcon(url: app.url, size: 54)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(app.name)
-                            .font(.display(17, weight: .bold))
-                            .foregroundStyle(Theme.text)
-                        Text(app.bundleID)
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(Theme.textFaint)
-                        HStack(spacing: 6) {
-                            Tag(text: "v\(app.version)", color: Theme.secondary)
-                            Tag(text: Format.bytes(app.size), color: Theme.accent)
-                            Tag(text: L("安装于 {0}", [String(describing: (Format.date(app.modified)))]), color: Theme.textFaint)
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 14) {
+                        AppIcon(url: app.url, size: 54)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(app.name)
+                                .font(.display(17, weight: .bold))
+                                .foregroundStyle(Theme.text)
+                            Text(app.bundleID)
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(Theme.textFaint)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    FlowLayout(spacing: 6) {
+                        Tag(text: "v\(app.version)", color: Theme.secondary)
+                        Tag(text: Format.bytes(app.size), color: Theme.accent)
+                        Tag(text: L("安装于 {0}", [String(describing: (Format.date(app.installed ?? app.modified)))]), color: Theme.textFaint)
+                        if let lastUsed = app.lastUsed {
+                            Tag(text: L("最近使用 {0}", [String(describing: (Format.date(lastUsed)))]), color: Theme.textFaint)
+                        }
+                        if model.isUnused(app) {
+                            Tag(text: L("{0} 天未使用", [String(describing: (UninstallerModel.unusedCutoffDays))]), color: Theme.warn)
                         }
                     }
-                    Spacer()
                 }
                 .padding(.horizontal, 22)
                 .padding(.top, 20)
@@ -663,7 +927,7 @@ struct UninstallerView: View {
                     } label: {
                         Label(model.working ? L("正在卸载…") : L("卸载应用"), systemImage: "trash.slash")
                     }
-                    .buttonStyle(PrimaryButtonStyle(tint: Theme.warmGradient))
+                    .buttonStyle(PrimaryButtonStyle())
                     .disabled(model.working)
                 }
                 .padding(.horizontal, 22)
@@ -841,6 +1105,23 @@ struct UninstallerView: View {
 
             Divider().overlay(Theme.stroke)
 
+            if model.orphanIncomplete {
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Theme.warn)
+                    Text(L("扫描已停止或超时，结果可能不完整"))
+                        .font(.system(size: 11))
+                        .foregroundStyle(Theme.textDim)
+                    Spacer()
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.warn.opacity(0.10)))
+                .padding(.horizontal, 22)
+                .padding(.top, 10)
+            }
+
             if model.hasNameInferredOrphans {
                 HStack(alignment: .top, spacing: 8) {
                     Image(systemName: "exclamationmark.triangle.fill")
@@ -867,6 +1148,8 @@ struct UninstallerView: View {
                     Text(L("正在扫描残留…"))
                         .font(.system(size: 11.5))
                         .foregroundStyle(Theme.textFaint)
+                    Button(L("停止扫描")) { model.cancelOrphanScan() }
+                        .buttonStyle(GhostButtonStyle(compact: true))
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if model.orphans.isEmpty {
@@ -910,7 +1193,7 @@ struct UninstallerView: View {
                 } label: {
                     Label(model.working ? L("正在清理…") : L("清理选中的残留"), systemImage: "trash")
                 }
-                .buttonStyle(PrimaryButtonStyle(tint: Theme.warmGradient))
+                .buttonStyle(PrimaryButtonStyle())
                 .disabled(model.working || model.selectedOrphans.isEmpty)
             }
             .padding(.horizontal, 22)
@@ -935,10 +1218,17 @@ struct UninstallerView: View {
                 }
                 .buttonStyle(.plain)
 
-                Text(group.key)
+                Text(group.displayName)
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(Theme.text)
                     .lineLimit(1)
+                if group.displayName.lowercased() != group.key.lowercased() {
+                    Text(group.key)
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(Theme.textFaint)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
                 Text(L("{0} 项", [String(describing: (group.residues.count))]))
                     .font(.system(size: 9.5))
                     .foregroundStyle(Theme.textFaint)
@@ -1080,14 +1370,15 @@ struct UninstallerView: View {
                     Task {
                         await model.cleanTrashedLeftovers()
                         state.refreshDisk()
+                        state.refreshTrash()
                         if let report = model.report {
-                            state.showToast(report.freedSummary)
+                            state.showToast(report.freedSummary, offerEmptyTrash: report.trashedBytes > 0)
                         }
                     }
                 } label: {
                     Label(model.working ? L("正在清理…") : L("清理选中的残留"), systemImage: "trash")
                 }
-                .buttonStyle(PrimaryButtonStyle(tint: Theme.warmGradient))
+                .buttonStyle(PrimaryButtonStyle())
                 .disabled(model.working || model.leftovers.isEmpty)
             }
             .padding(.horizontal, 22)
@@ -1101,12 +1392,19 @@ private struct AppRow: View {
     let app: InstalledApp
     let isSelected: Bool
     var showPath: Bool = false
+    var batchMode: Bool = false
+    var batchSelected: Bool = false
     let action: () -> Void
     @State private var hovering = false
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 10) {
+                if batchMode {
+                    Image(systemName: batchSelected ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 13))
+                        .foregroundStyle(batchSelected ? Theme.accent : Theme.textFaint)
+                }
                 AppIcon(url: app.url, size: 30)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(app.name)

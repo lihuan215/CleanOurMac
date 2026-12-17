@@ -25,18 +25,18 @@ enum Module: String, CaseIterable, Identifiable {
         switch self {
         case .dashboard: return L("概览")
         case .smartCare: return L("智能扫描")
-        case .cleanup: return L("清理")
+        case .cleanup: return L("系统垃圾")
         case .largeFiles: return L("大文件")
         case .duplicates: return L("重复文件")
         case .similarImages: return L("相似图片")
         case .privacy: return L("隐私清理")
         case .mailAttachments: return L("邮件附件")
-        case .uninstaller: return L("卸载")
+        case .uninstaller: return L("应用卸载")
         case .updater: return L("应用更新")
         case .loginItems: return L("登录项")
         case .extensions: return L("扩展")
-        case .spaceLens: return L("空间分析")
-        case .optimize: return L("优化")
+        case .spaceLens: return L("磁盘分析")
+        case .optimize: return L("系统维护")
         case .status: return L("系统状态")
         case .activity: return L("活动记录")
         }
@@ -143,13 +143,19 @@ struct DiskInfo {
     }
 }
 
+/// 底部提示条：可附带一个快捷动作（如「清空废纸篓」）
+struct ToastMessage: Identifiable {
+    let id = UUID()
+    let text: String
+    var actionTitle: String?
+    var action: (() -> Void)?
+}
+
 final class AppState: ObservableObject {
     @Published var module: Module = .dashboard
     @Published var disk: DiskInfo = .current()
-    @Published var toast: String?
-
-    /// 各模块共享的“上次扫描到的可清理体积”，用于概览页展示
-    @Published var lastJunkSize: Int64 = 0
+    @Published var toast: ToastMessage?
+    @Published var trash: TrashService.Snapshot = .init()
 
     /// 废纸篓监看发现的“应用已被删除、还有残留”的请求
     @Published var uninstallRequest: UninstallRequest?
@@ -158,10 +164,104 @@ final class AppState: ObservableObject {
         disk = DiskInfo.current()
     }
 
-    func showToast(_ text: String) {
-        toast = text
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
-            if self?.toast == text { self?.toast = nil }
+    /// 后台统计废纸篓条目与体积，完成后刷新界面
+    func refreshTrash() {
+        Task.detached(priority: .utility) {
+            let snapshot = TrashService.snapshot()
+            await MainActor.run { [weak self] in self?.trash = snapshot }
+        }
+    }
+
+    /// 弹出底部提示；`offerEmptyTrash` 为真时附带「清空废纸篓」快捷动作
+    func showToast(_ text: String, offerEmptyTrash: Bool = false) {
+        let action: (() -> Void)? = offerEmptyTrash ? { [weak self] in self?.requestEmptyTrash() } : nil
+        let message = ToastMessage(
+            text: text,
+            actionTitle: action == nil ? nil : L("清空废纸篓"),
+            action: action
+        )
+        toast = message
+        // 带操作的提示停留更久，便于用户点按
+        let duration: TimeInterval = action == nil ? 3 : 8
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration) { [weak self] in
+            if self?.toast?.id == message.id { self?.toast = nil }
+        }
+    }
+
+    /// 请求清空废纸篓：先收起提示，统计完成后再弹出确认框或权限引导
+    func requestEmptyTrash() {
+        toast = nil
+        Task.detached(priority: .userInitiated) {
+            let snapshot = TrashService.snapshot()
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                self.trash = snapshot
+                self.presentTrashPrompt(snapshot)
+            }
+        }
+    }
+
+    /// 用 AppKit 原生弹窗确认，避免 SwiftUI 顶层 alert 抢占子页面的确认框
+    @MainActor
+    private func presentTrashPrompt(_ snapshot: TrashService.Snapshot) {
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        if snapshot.accessible {
+            alert.alertStyle = .warning
+            alert.messageText = L("清空废纸篓？")
+            alert.informativeText = snapshot.isEmpty
+                ? L("将永久删除废纸篓中的所有项目，此操作无法恢复。")
+                : L("将永久删除废纸篓中的 {0} 项（约 {1}），清空后无法恢复。", [
+                    String(describing: (snapshot.count)),
+                    String(describing: (Format.bytes(snapshot.size)))
+                ])
+            let confirm = alert.addButton(withTitle: L("清空废纸篓"))
+            confirm.hasDestructiveAction = true
+            alert.addButton(withTitle: L("取消"))
+            if alert.runModal() == .alertFirstButtonReturn {
+                Task { await self.emptyTrash() }
+            }
+        } else {
+            alert.alertStyle = .informational
+            alert.messageText = L("需要完全磁盘访问权限")
+            alert.informativeText = L("清空废纸篓需要完全磁盘访问权限，请在系统设置中授权后重试。")
+            alert.addButton(withTitle: L("去授权"))
+            alert.addButton(withTitle: L("取消"))
+            if alert.runModal() == .alertFirstButtonReturn {
+                FullDiskAccess.openSettings()
+            }
+        }
+    }
+
+    /// 确认后执行清空，记录活动并刷新磁盘与废纸篓状态
+    @MainActor
+    func emptyTrash() async {
+        let snapshot = await Task.detached(priority: .userInitiated) { TrashService.snapshot() }.value
+        guard snapshot.accessible else {
+            showToast(L("清空废纸篓需要完全磁盘访问权限，请先授权后重试"))
+            return
+        }
+        let report = await TrashService.empty()
+        if !report.preview && !report.removed.isEmpty {
+            HistoryStore.shared.append(ActivityRecord(
+                kind: .cleanup,
+                title: L("清空废纸篓"),
+                detail: L("永久删除 {0} 项，失败 {1} 项", [
+                    String(describing: (report.removedCount)),
+                    String(describing: (report.failures.count))
+                ]),
+                freed: report.freed,
+                itemCount: report.removedCount
+            ))
+        }
+        refreshDisk()
+        refreshTrash()
+        if report.preview {
+            showToast(report.freedSummary)
+        } else if report.removed.isEmpty && report.failures.isEmpty {
+            showToast(L("废纸篓已经是空的"))
+        } else {
+            showToast(L("废纸篓已清空，释放 {0}", [String(describing: (Format.bytes(report.freed)))]))
         }
     }
 

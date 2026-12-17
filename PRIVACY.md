@@ -25,6 +25,8 @@ CleanOurMac 是一个**本地运行**的 macOS 清理工具：
 | --- | --- | --- |
 | 偏好设置、排除项路径、排除的规则 ID | `UserDefaults`（`com.cleanourmac.app`） | 保存你的选择 |
 | 活动记录（最多 300 条） | `~/Library/Application Support/CleanOurMac/history.json` | 展示最近清理/卸载记录，支持把废纸篓里的条目放回原处 |
+| 系统服务备份 | `~/Library/Application Support/CleanOurMac/LoginBackups/` | 移除需要管理员权限的后台服务 plist 前保留备份，可在登录项页恢复或删除 |
+| 磁盘分析缓存 | `~/Library/Application Support/CleanOurMac/SpaceCache/` | 缓存最近分析结果（24 小时内复用），仅保存路径与体积统计 |
 | 计划清理配置 | `~/Library/LaunchAgents/com.cleanourmac.app.autoclean.plist`（开启计划清理时） | 每天定时执行一次安全规则快速清理 |
 | 诊断日志 | 仅在你点击「导出诊断日志」时写入 `~/Downloads/CleanOurMac-诊断日志-*.txt` | 包含版本、系统、设置开关、FDA 状态与最近 10 条活动记录标题/摘要，不含文件内容 |
 
@@ -33,9 +35,10 @@ CleanOurMac 是一个**本地运行**的 macOS 清理工具：
 ## 需要的系统权限及用途
 
 - **完全磁盘访问（可选）**：读取邮件附件、Safari 历史与其他应用沙盒容器；未授权时这些位置会被跳过
-- **管理员授权（按次弹出）**：清理 `/Library` 等系统级缓存/残留，以及移除系统级后台服务配置。系统级项目会被永久删除，界面与授权弹窗会明确提示
+- **管理员授权（按次弹出）**：清理 `/Library` 等系统级缓存/残留，移除系统级后台服务配置，以及移除已保存的 Wi-Fi 网络。系统级项目会被永久删除，界面与授权弹窗会明确提示
 - **自动化 / System Events（可选）**：读取和管理「登录 App」
-- **辅助功能（可选，仅应用更新）**：在 App Store 更新页自动点击「更新」；不授权时可手动在 App Store 更新
+- **辅助功能（可选，仅应用更新）**：在设置中开启后，才会在 App Store 更新页自动点击「更新」；默认只打开 App Store 更新页由你手动确认
+- **照片图库（可选）**：仅在你切换到「相似图片 › 照片图库」并点击扫描时请求；特征比对全部在本地完成，删除由系统弹窗确认并移入照片 App 的「最近删除」
 
 个人文件默认移入废纸篓，可在废纸篓中恢复；管理员权限下的系统级清理为永久删除。
 

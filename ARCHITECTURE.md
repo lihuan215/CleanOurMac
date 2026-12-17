@@ -11,7 +11,7 @@ CleanOurMac/
 ├── Features/           # 各功能模块的 SwiftUI 视图与 Model
 │   ├── Dashboard/      # 概览磁贴与最近活动
 │   ├── SmartCare/      # 智能扫描 Bento 结果板
-│   ├── Cleanup/        # 规则清理
+│   ├── Cleanup/        # 系统垃圾清理
 │   ├── LargeFiles/     # 大文件扫描
 │   ├── Duplicates/     # 重复文件（SHA-256）
 │   ├── SimilarImages/  # 相似图片（Vision 特征向量）
@@ -52,7 +52,7 @@ project.yml             # XcodeGen 工程定义（唯一工程配置来源）
 | `SmartCare` | 智能扫描：汇总安全规则垃圾、隐私、大文件与重复文件结果，支持一键清理 |
 | `DuplicateScanner` | 体积分组 → 首尾 4KB 预哈希 → 全量 SHA-256 |
 | `SimilarImageScanner` | Vision `VNGenerateImageFeaturePrintRequest` + 并查集聚类 |
-| `PrivacyScanner` | Safari/Chrome/Edge/Brave/Firefox 历史与缓存、最近使用文件；运行中的浏览器默认跳过 |
+| `PrivacyScanner` | Safari/Chrome/Edge/Brave/Firefox 历史与 Cookie、最近使用文件；运行中的浏览器默认跳过（浏览器缓存由用户缓存规则统一清理） |
 | `MailScanner` | 邮件附件（沙盒与旧版目录） |
 | `AppScanner` / `OrphanScanner` | 已安装应用、残留文件与已卸载残留扫描（启发式匹配，见 [SAFETY.md](SAFETY.md)） |
 | `LoginItems` / `ExtensionScanner` | launchd 登录项 / 后台服务与 pluginkit 扩展管理 |

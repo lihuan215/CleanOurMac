@@ -6,18 +6,39 @@ final class DashboardModel: ObservableObject {
     @Published var junk: Int64 = 0
     @Published var cleaned = false
     @Published var progress: ScanEngine.Progress?
+    private var scanToken: ScanToken?
+
+    deinit {
+        scanToken?.cancel()
+    }
 
     /// 只扫描“安全 + 默认勾选”的规则，作为体检结果
     func quickScan() async {
         guard !scanning else { return }
         scanning = true
         cleaned = false
+        if let cached = SafeScanCache.shared.cached() {
+            junk = cached.reduce(0) { $0 + $1.totalSize }
+            scanning = false
+            progress = nil
+            return
+        }
+        let token = ScanToken()
+        scanToken = token
         let rules = ScanRule.catalog().filter { $0.risk == .safe && $0.defaultSelected }
-        let results = await ScanEngine.scan(rules: rules) { [weak self] progress in
+        let results = await ScanEngine.scan(rules: rules, token: token) { [weak self] progress in
             self?.progress = progress
         }
+        if !token.isCancelled { SafeScanCache.shared.store(results) }
         junk = results.reduce(0) { $0 + $1.totalSize }
         scanning = false
+        progress = nil
+        scanToken = nil
+    }
+
+    /// 停止体检：保留已经扫到的部分结果，不写入缓存
+    func cancelScan() {
+        scanToken?.cancel()
         progress = nil
     }
 }
@@ -26,6 +47,7 @@ struct DashboardView: View {
     @StateObject private var model = DashboardModel()
     @EnvironmentObject private var state: AppState
     @EnvironmentObject private var history: HistoryStore
+    @AppStorage("lastKnownUpdateCount") private var knownUpdates = 0
 
     private let spacing: CGFloat = 14
 
@@ -33,6 +55,8 @@ struct DashboardView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 header
+                healthSummary
+                trashSummary
                 bento
                 recentActivity
             }
@@ -41,10 +65,125 @@ struct DashboardView: View {
             .padding(.bottom, 28)
         }
         .task {
+            state.refreshDisk()
+            state.refreshTrash()
             if model.junk == 0 && !model.scanning { await model.quickScan() }
         }
-        .onChange(of: model.junk) { _, value in
-            state.lastJunkSize = value
+    }
+
+    // MARK: - 健康摘要
+
+    private var healthSummary: some View {
+        let ratio = state.disk.usedRatio
+        let junk = model.junk
+        let title: String
+        let detail: String
+        let symbol: String
+        let gradient: LinearGradient
+        if model.scanning {
+            title = L("正在体检…")
+            if let progress = model.progress {
+                detail = L("正在扫描 {0}（{1}/{2}）", [
+                    L(progress.currentRule),
+                    String(describing: (progress.completed)),
+                    String(describing: (progress.total))
+                ])
+            } else {
+                detail = L("正在扫描安全规则，稍后给出健康建议")
+            }
+            symbol = "stethoscope"
+            gradient = Theme.accentGradient
+        } else if ratio > 0.85 {
+            title = L("磁盘空间紧张")
+            detail = L("已用 {0}%，建议清理大文件与系统垃圾", [String(describing: (Int(ratio * 100)))])
+            symbol = "exclamationmark.triangle.fill"
+            gradient = Theme.warmGradient
+        } else if junk > 0 {
+            title = L("发现可清理的垃圾")
+            detail = L("约 {0} 可安全清理，可前往系统垃圾或智能扫描处理", [String(describing: (Format.bytes(junk)))])
+            symbol = "sparkles"
+            gradient = Theme.accentGradient
+        } else if knownUpdates > 0 {
+            title = L("发现 {0} 个应用可更新", [String(describing: (knownUpdates))])
+            detail = L("可前往「应用更新」查看新版本与更新说明")
+            symbol = "arrow.down.circle.fill"
+            gradient = Theme.accentGradient
+        } else {
+            title = L("Mac 状态良好")
+            detail = L("磁盘空间充足，暂未发现安全垃圾")
+            symbol = "checkmark.seal.fill"
+            gradient = Theme.accentGradient
+        }
+        return HStack(spacing: 12) {
+            IconBadge(symbol: symbol, gradient: gradient, size: 34)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(Theme.text)
+                Text(detail)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(Theme.textFaint)
+            }
+            Spacer()
+            if junk > 0 && !model.scanning {
+                Button(L("前往清理")) { state.module = .cleanup }
+                    .buttonStyle(PrimaryButtonStyle(compact: true))
+            }
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(L("磁盘已用 {0}%", [String(describing: (Int(ratio * 100)))]))
+                    .font(.numeric(10.5, weight: .semibold))
+                    .foregroundStyle(ratio > 0.85 ? Theme.warn : Theme.accent)
+                Text(L("可清理 {0}", [String(describing: (Format.bytes(junk)))]))
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(Theme.textFaint)
+            }
+        }
+        .card(padding: 12, radius: 14)
+    }
+
+    // MARK: - 废纸篓
+
+    /// 废纸篓非空时提示并可直接清空：移到废纸篓的项目清空后才真正释放空间
+    @ViewBuilder
+    private var trashSummary: some View {
+        if !state.trash.isEmpty || !state.trash.accessible {
+            HStack(spacing: 12) {
+                IconBadge(symbol: "trash.fill", gradient: Theme.warmGradient, size: 34)
+                VStack(alignment: .leading, spacing: 2) {
+                    if state.trash.accessible {
+                        Text(L("废纸篓中有 {0} 项", [String(describing: (state.trash.count))]))
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(Theme.text)
+                        Text(L("约 {0}，清空后才会真正释放磁盘空间", [String(describing: (Format.bytes(state.trash.size)))]))
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(Theme.textFaint)
+                    } else {
+                        Text(L("废纸篓"))
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(Theme.text)
+                        Text(L("需要完全磁盘访问权限才能查看和清空废纸篓"))
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(Theme.textFaint)
+                    }
+                }
+                Spacer(minLength: 8)
+                if state.trash.accessible {
+                    Button(L("在访达中显示")) {
+                        state.reveal(TrashService.trashURL)
+                    }
+                    .buttonStyle(GhostButtonStyle(compact: true))
+                    Button(L("清空废纸篓")) {
+                        state.requestEmptyTrash()
+                    }
+                    .buttonStyle(PrimaryButtonStyle(compact: true))
+                } else {
+                    Button(L("去授权")) {
+                        FullDiskAccess.openSettings()
+                    }
+                    .buttonStyle(PrimaryButtonStyle(compact: true))
+                }
+            }
+            .card(padding: 12, radius: 14)
         }
     }
 
@@ -61,13 +200,12 @@ struct DashboardView: View {
                     .foregroundStyle(Theme.textDim)
             }
             Spacer()
-            Button {
-                Task { await model.quickScan() }
-            } label: {
-                Label(model.scanning ? L("分析中…") : L("重新体检"), systemImage: "stethoscope")
-            }
-            .buttonStyle(GhostButtonStyle(compact: true))
-            .disabled(model.scanning)
+            ScanButton(
+                scanning: model.scanning,
+                title: L("重新体检"),
+                start: { Task { await model.quickScan() } },
+                stop: { model.cancelScan() }
+            )
         }
     }
 
@@ -128,7 +266,7 @@ struct DashboardView: View {
                     .frame(width: row2[0], height: 186)
 
                     BentoFeatureTile(
-                        label: L("卸载应用"),
+                        label: L("应用卸载"),
                         value: L("彻底移除"),
                         caption: L("应用本体与残留"),
                         symbol: "trash.slash.fill",

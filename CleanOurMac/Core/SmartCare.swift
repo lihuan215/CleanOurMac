@@ -44,6 +44,18 @@ final class SmartCareModel: ObservableObject {
         items.filter { selected.contains($0.id) }.reduce(0) { $0 + $1.size }
     }
 
+    var selectedCount: Int {
+        items.filter { selected.contains($0.id) && $0.safe }.reduce(0) { $0 + $1.entries.count }
+    }
+
+    /// 选中的条目里是否包含废纸篓内容（会彻底删除，无法恢复）
+    var selectedContainsTrash: Bool {
+        let trashPrefix = NSHomeDirectory() + "/.Trash/"
+        return items.filter { selected.contains($0.id) && $0.safe }
+            .flatMap { $0.entries }
+            .contains { $0.path.hasPrefix(trashPrefix) }
+    }
+
     var totalFound: Int64 {
         items.reduce(0) { $0 + $1.size }
     }
@@ -72,8 +84,16 @@ final class SmartCareModel: ObservableObject {
         activeTileID = "junk"
         phase = L("正在检查系统垃圾…")
         let rules = ScanRule.catalog().filter { $0.risk == .safe && $0.defaultSelected }
-        let results = await ScanEngine.scan(rules: rules, token: token) { [weak self] value in
-            self?.progress = Double(value.completed) / Double(max(1, value.total)) * 0.45
+        let results: [RuleResult]
+        if let cached = SafeScanCache.shared.cached(), !token.isCancelled {
+            results = cached
+            progress = 0.45
+        } else {
+            let scanned = await ScanEngine.scan(rules: rules, token: token) { [weak self] value in
+                self?.progress = Double(value.completed) / Double(max(1, value.total)) * 0.45
+            }
+            if !token.isCancelled { SafeScanCache.shared.store(scanned) }
+            results = scanned
         }
         let junkEntries = results.flatMap { $0.entries }
         let junkSize = results.reduce(0) { $0 + $1.totalSize }
@@ -121,15 +141,17 @@ final class SmartCareModel: ObservableObject {
         activeTileID = "large"
         phase = L("正在查找大文件…")
         progress = 0.62
-        let large = await LargeFileScanner.scan(threshold: LargeFileScanner.Threshold.large.rawValue, token: token) { [weak self] ratio in
+        let largeThreshold = LargeFileScanner.Threshold.medium
+        let largeScan = await LargeFileScanner.scan(threshold: largeThreshold.rawValue, token: token) { [weak self] ratio in
             self?.progress = 0.62 + 0.18 * ratio
         }
+        let large = largeScan.files
         found.append(SmartCareItem(
             id: "large",
             title: L("大文件"),
             detail: large.isEmpty
-                ? L("没有超过 500 MB 的文件")
-                : L("{0} 个超过 500 MB 的文件，建议逐一确认", [String(describing: (large.count))]),
+                ? L("没有超过 100 MB 的文件")
+                : L("{0} 个超过 100 MB 的文件，建议逐一确认", [String(describing: (large.count))]),
             icon: "externaldrive.fill",
             entries: [],
             size: large.reduce(0) { $0 + $1.size },
@@ -142,7 +164,7 @@ final class SmartCareModel: ObservableObject {
         activeTileID = "duplicates"
         phase = L("正在比对重复文件…")
         progress = 0.82
-        let duplicates = await DuplicateScanner.scan(minSize: 5_242_880, token: token) { [weak self] value in
+        let duplicates = await DuplicateScanner.scan(minSize: DuplicateScanner.defaultMinSize, token: token) { [weak self] value in
             self?.progress = 0.82 + 0.17 * value.ratio
         }
         let wasted = duplicates.reduce(0) { $0 + $1.wasted }
@@ -164,7 +186,8 @@ final class SmartCareModel: ObservableObject {
 
     /// 扫描完成或被用户停止：都保留已经扫到的结果
     private func finish(_ found: [SmartCareItem]) {
-        items = found.filter { $0.size > 0 || $0.safe }
+        // 保留全部磁贴（含 0 结果的大文件/重复文件），避免把“无需处理”误显示为“未扫描”
+        items = found
         selected = Set(found.filter { $0.safe && $0.size > 0 }.map { $0.id })
         if scanToken?.isCancelled == true {
             phase = L("已停止扫描，结果可能不完整")
@@ -244,7 +267,8 @@ final class SmartCareModel: ObservableObject {
             title: L("智能扫描清理"),
             detail: L("移除 {0} 项，失败 {1} 项", [String(describing: (report.removedCount)), String(describing: (report.failures.count))]),
             freed: report.freed,
-            itemCount: report.removedCount
+            itemCount: report.removedCount,
+            restoreMap: report.trashMap.isEmpty ? nil : report.trashMap
         ))
     }
 }

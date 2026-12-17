@@ -88,7 +88,7 @@ struct OnboardingView: View {
                 permissionCard(
                     icon: "gearshape.badge.clock",
                     title: L("管理员授权（按次弹出）"),
-                    detail: L("清理 /Library 与 /System 下的缓存时，会弹出一次系统密码框，只对当次生效。"),
+                    detail: L("清理 /Library 下的系统级缓存或残留时，会弹出一次系统密码框，只对当次生效。"),
                     status: L("按需弹出"),
                     ok: true,
                     actionTitle: nil,
@@ -184,7 +184,7 @@ struct OnboardingView: View {
             }
             .card(padding: 18, radius: 16)
 
-            Text(L("清理的记录会保存在「活动记录」，删除的文件都能在废纸篓里找回。"))
+            Text(L("清理的记录会保存在「活动记录」，个人文件默认移入废纸篓并可放回原处；需要管理员授权的系统级清理为永久删除。"))
                 .font(.system(size: 11))
                 .foregroundStyle(Theme.textFaint)
         }

@@ -9,6 +9,10 @@ struct AppUpdate: Identifiable {
     let status: Status
     /// App Store 上的应用标题，用来和 App Store「更新」页里的条目对应
     var storeName: String? = nil
+    /// 更新说明（App Store releaseNotes 或 appcast 的 description / releaseNotesLink）
+    var releaseNotes: String? = nil
+    /// 更新包体积（App Store fileSizeBytes 或 appcast enclosure 的 length）
+    var downloadSize: Int64? = nil
 
     var id: String { app.id }
 
@@ -95,6 +99,12 @@ enum UpdateChecker {
         }
     }
 
+    /// 更新完成后重新检查单个应用，用于刷新列表中的版本与可更新状态
+    static func recheck(_ app: InstalledApp) async -> AppUpdate? {
+        let recordedVersions = await appStoreRecordedVersions()
+        return await inspect(app, recordedVersions: recordedVersions)
+    }
+
     // MARK: - 检查单个应用
 
     private static func inspect(_ app: InstalledApp, recordedVersions: [String: String]) async -> AppUpdate? {
@@ -117,7 +127,7 @@ enum UpdateChecker {
             if VersionCompare.isNewer(newest.version, than: app.version) {
                 return AppUpdate(app: app, status: .available(
                     latest: newest.version, url: newest.url, signature: newest.signature
-                ))
+                ), releaseNotes: newest.releaseNotes, downloadSize: newest.size)
             }
             return AppUpdate(app: app, status: .upToDate)
         }
@@ -169,11 +179,16 @@ enum UpdateChecker {
             // App Store 自己的记录比 Lookup 更准：Lookup 可能已返回灰度/分阶段发布的新版本，
             // 而商店实际还没给这台机器推送（典型表现是商店显示「打开」，这里却一直提示有更新）
             let latest = recordedVersion.flatMap { $0.isEmpty ? nil : $0 } ?? lookupLatest
+            let releaseNotes = (first["releaseNotes"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let downloadSize = (first["fileSizeBytes"] as? String).flatMap { Int64($0) }
             if VersionCompare.isNewer(latest, than: app.version) {
                 return AppUpdate(app: app, status: .available(latest: latest, url: trackURL, signature: nil),
-                                 storeName: storeName)
+                                 storeName: storeName,
+                                 releaseNotes: (releaseNotes?.isEmpty ?? true) ? nil : releaseNotes,
+                                 downloadSize: downloadSize)
             }
-            return AppUpdate(app: app, status: .upToDate, storeName: storeName)
+            return AppUpdate(app: app, status: .upToDate, storeName: storeName,
+                             releaseNotes: (releaseNotes?.isEmpty ?? true) ? nil : releaseNotes)
         }
 
         return AppUpdate(app: app, status: .unknown(reason: L("App Store 未返回版本信息")))
@@ -661,21 +676,90 @@ enum VersionCompare {
     }
 
     static func compare(_ lhs: String, _ rhs: String) -> ComparisonResult {
-        let left = components(lhs)
-        let right = components(rhs)
+        let left = split(lhs)
+        let right = split(rhs)
+        let count = max(left.core.count, right.core.count)
+        for index in 0..<count {
+            let l = index < left.core.count ? left.core[index] : 0
+            let r = index < right.core.count ? right.core[index] : 0
+            if l != r { return l > r ? .orderedDescending : .orderedAscending }
+        }
+        // 核心数字相同：带预发布后缀（beta/rc/alpha 等）的版本早于正式版本
+        let lSuffix = left.suffix.lowercased()
+        let rSuffix = right.suffix.lowercased()
+        if lSuffix.isEmpty && rSuffix.isEmpty { return .orderedSame }
+        if lSuffix.isEmpty { return .orderedDescending }
+        if rSuffix.isEmpty { return .orderedAscending }
+        return compareSuffix(lSuffix, rSuffix)
+    }
+
+    /// 拆出数字核心与后缀：1.2.3-beta1 -> [1,2,3] + "beta1"
+    private static func split(_ value: String) -> (core: [Int], suffix: String) {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        var digits = ""
+        var suffix = ""
+        var inSuffix = false
+        for character in trimmed {
+            if !inSuffix {
+                if character.isNumber {
+                    digits.append(character)
+                } else if character == "." {
+                    digits.append(".")
+                } else {
+                    inSuffix = true
+                    suffix.append(character)
+                }
+            } else {
+                suffix.append(character)
+            }
+        }
+        let core = digits
+            .split(separator: ".")
+            .map { Int($0) ?? 0 }
+        return (core, suffix)
+    }
+
+    /// 按字母/数字片段比较预发布后缀
+    private static func compareSuffix(_ lhs: String, _ rhs: String) -> ComparisonResult {
+        let left = tokens(lhs)
+        let right = tokens(rhs)
         let count = max(left.count, right.count)
         for index in 0..<count {
-            let l = index < left.count ? left[index] : 0
-            let r = index < right.count ? right[index] : 0
-            if l != r { return l > r ? .orderedDescending : .orderedAscending }
+            guard index < left.count, index < right.count else {
+                return left.count > right.count ? .orderedDescending : .orderedAscending
+            }
+            let l = left[index]
+            let r = right[index]
+            let lNum = Int(l)
+            let rNum = Int(r)
+            if let lNum, let rNum {
+                if lNum != rNum { return lNum > rNum ? .orderedDescending : .orderedAscending }
+            } else if l != r {
+                return l > r ? .orderedDescending : .orderedAscending
+            }
         }
         return .orderedSame
     }
 
-    private static func components(_ value: String) -> [Int] {
-        value
-            .split(whereSeparator: { !$0.isNumber })
-            .map { Int($0) ?? 0 }
+    private static func tokens(_ value: String) -> [String] {
+        var result: [String] = []
+        var current = ""
+        var isNumberRun = false
+        for character in value {
+            let isNum = character.isNumber
+            if current.isEmpty {
+                current.append(character)
+                isNumberRun = isNum
+            } else if isNum == isNumberRun {
+                current.append(character)
+            } else {
+                result.append(current)
+                current = String(character)
+                isNumberRun = isNum
+            }
+        }
+        if !current.isEmpty { result.append(current) }
+        return result
     }
 }
 
@@ -686,15 +770,40 @@ private final class AppcastParser: NSObject, XMLParserDelegate {
         var version: String
         var url: URL?
         var signature: String?
+        var channel: String?
+        var minimumSystemVersion: String?
+        var releaseNotes: String?
+        var size: Int64?
     }
 
     private(set) var items: [Item] = []
-    private var current: (version: String?, url: URL?, signature: String?)?
+    private var current: (version: String?, url: URL?, signature: String?,
+                          channel: String?, minSystem: String?, text: String?,
+                          notes: String?, notesLink: String?, size: Int64?)?
 
     var newest: Item? {
-        items.filter { !$0.version.isEmpty }.max {
+        let osVersion = ProcessInfo.processInfo.operatingSystemVersion
+        let currentOS = "\(osVersion.majorVersion).\(osVersion.minorVersion).\(osVersion.patchVersion)"
+        return items.filter { item in
+            guard !item.version.isEmpty else { return false }
+            // 跳过预发布频道，避免把 beta 版本当作正式更新
+            if let channel = item.channel?.trimmingCharacters(in: .whitespaces), !channel.isEmpty { return false }
+            if let minOS = item.minimumSystemVersion?.trimmingCharacters(in: .whitespaces), !minOS.isEmpty,
+               VersionCompare.isNewer(minOS, than: currentOS) {
+                return false
+            }
+            return true
+        }.max {
             VersionCompare.compare($0.version, $1.version) == .orderedAscending
         }
+    }
+
+    private func normalizedElement(_ elementName: String) -> String {
+        let lower = elementName.lowercased()
+        if let colon = lower.lastIndex(of: ":") {
+            return String(lower[lower.index(after: colon)...])
+        }
+        return lower
     }
 
     func parser(
@@ -704,27 +813,44 @@ private final class AppcastParser: NSObject, XMLParserDelegate {
         qualifiedName qName: String?,
         attributes attributeDict: [String: String] = [:]
     ) {
-        let name = elementName.lowercased()
+        let name = normalizedElement(elementName)
         if name == "item" {
-            current = (nil, nil, nil)
+            current = (nil, nil, nil, nil, nil, nil, nil, nil, nil)
             return
         }
-        guard name == "enclosure", current != nil else { return }
+        guard current != nil else { return }
+        if name == "enclosure" {
+            let version = attributeDict["sparkle:shortVersionString"]
+                ?? attributeDict["sparkle:shortversionstring"]
+                ?? attributeDict["sparkle:version"]
+                ?? attributeDict["shortVersionString"]
+                ?? attributeDict["shortversionstring"]
+                ?? attributeDict["version"]
+            if let version, !version.isEmpty {
+                current?.version = version
+            }
+            if let raw = attributeDict["url"] {
+                current?.url = URL(string: raw)
+            }
+            if let signature = attributeDict["sparkle:edSignature"]
+                ?? attributeDict["edSignature"]
+                ?? attributeDict["sparkle:edsignature"]
+                ?? attributeDict["edsignature"],
+               !signature.isEmpty {
+                current?.signature = signature
+            }
+            if let raw = attributeDict["length"], let size = Int64(raw) {
+                current?.size = size
+            }
+            return
+        }
+        // item 级子元素：sparkle:shortVersionString / sparkle:version / sparkle:channel / sparkle:minimumSystemVersion
+        current?.text = ""
+    }
 
-        let version = attributeDict["sparkle:shortVersionString"]
-            ?? attributeDict["sparkle:version"]
-            ?? attributeDict["shortVersionString"]
-            ?? attributeDict["version"]
-        if let version, !version.isEmpty {
-            current?.version = version
-        }
-        if let raw = attributeDict["url"] {
-            current?.url = URL(string: raw)
-        }
-        if let signature = attributeDict["sparkle:edSignature"] ?? attributeDict["edSignature"],
-           !signature.isEmpty {
-            current?.signature = signature
-        }
+    func parser(_ parser: XMLParser, foundCharacters string: String) {
+        guard current != nil, current?.text != nil else { return }
+        current?.text? += string
     }
 
     func parser(
@@ -733,10 +859,85 @@ private final class AppcastParser: NSObject, XMLParserDelegate {
         namespaceURI: String?,
         qualifiedName qName: String?
     ) {
-        guard elementName.lowercased() == "item" else { return }
-        if let current, let version = current.version {
-            items.append(Item(version: version, url: current.url, signature: current.signature))
+        let name = normalizedElement(elementName)
+        if name == "item" {
+            if let current, let version = current.version {
+                let notes = current.notes ?? current.notesLink
+                items.append(Item(version: version, url: current.url, signature: current.signature,
+                                  channel: current.channel, minimumSystemVersion: current.minSystem,
+                                  releaseNotes: notes, size: current.size))
+            }
+            current = nil
+            return
         }
-        current = nil
+        guard current != nil, let text = current?.text?.trimmingCharacters(in: .whitespacesAndNewlines) else {
+            return
+        }
+        switch name {
+        case "shortversionstring":
+            if !text.isEmpty { current?.version = text }
+        case "version":
+            // enclosure 上的 shortVersionString / version 属性优先于 item 子元素文本
+            if (current?.version?.isEmpty ?? true), !text.isEmpty {
+                current?.version = text
+            }
+        case "channel":
+            current?.channel = text
+        case "minimumsystemversion":
+            current?.minSystem = text
+        case "description":
+            if !text.isEmpty, current?.notes == nil {
+                current?.notes = Self.plainText(fromHTML: text)
+            }
+        case "releasenoteslink":
+            if !text.isEmpty, current?.notesLink == nil {
+                current?.notesLink = text
+            }
+        default:
+            break
+        }
+        current?.text = nil
+    }
+
+    /// 去掉 appcast 说明中的 HTML 标签，限制长度，便于界面展示
+    private static func plainText(fromHTML html: String) -> String? {
+        let stripped = html.replacingOccurrences(
+            of: "<[^>]+>", with: " ", options: .regularExpression
+        )
+        let collapsed = stripped
+            .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !collapsed.isEmpty else { return nil }
+        return String(collapsed.prefix(2000))
+    }
+}
+
+// MARK: - 后台更新提醒
+
+/// 每天最多一次在后台检查 App Store / Sparkle 应用更新，有可用更新时发本地通知
+@MainActor
+enum UpdateBackgroundCheck {
+    private static let lastCheckKey = "lastBackgroundUpdateCheck"
+
+    static func checkIfDue() async {
+        guard Preferences.shared.notificationsEnabled else { return }
+        let last = UserDefaults.standard.object(forKey: lastCheckKey) as? Date ?? .distantPast
+        guard Date().timeIntervalSince(last) > 24 * 3600 else { return }
+        // 启动后延迟几秒再开始后台检查，避免与首屏竞争资源
+        try? await Task.sleep(nanoseconds: 5_000_000_000)
+        let apps = await Task.detached(priority: .utility) { AppScanner.installedApps() }.value
+        guard !apps.isEmpty else { return }
+        let updates = await UpdateChecker.check(apps: apps) { _, _ in }
+        UserDefaults.standard.set(Date(), forKey: lastCheckKey)
+        let available = updates.filter { $0.isAvailable }.count
+        UserDefaults.standard.set(available, forKey: "lastKnownUpdateCount")
+        guard available > 0 else { return }
+        // 后台静默检查不主动弹权限框，仅在已授权通知时提醒
+        let auth = await CleanScheduler.notificationAuthorizationStatus()
+        guard auth == .authorized else { return }
+        await CleanScheduler.postNotification(
+            title: L("有 {0} 个应用可更新", [String(describing: (available))]),
+            body: L("打开 CleanOurMac 的「应用更新」查看新版本与更新说明")
+        )
     }
 }

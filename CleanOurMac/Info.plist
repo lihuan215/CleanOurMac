@@ -35,6 +35,8 @@
 	<true/>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>CleanOurMac 需要通过 System Events 读取和管理登录项，并在执行系统维护命令时请求管理员授权。</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>CleanOurMac 需要读取照片图库以查找相似照片，删除时照片会先移入「最近删除」。</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>CleanOurMac</string>
 	<key>SUEnableAutomaticChecks</key>

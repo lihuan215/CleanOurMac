@@ -4,7 +4,7 @@ import AppKit
 @MainActor
 final class UpdaterModel: ObservableObject {
     enum Filter: String, CaseIterable, Identifiable {
-        case all, available, upToDate, unknown
+        case all, available, upToDate, unknown, ignored
 
         var id: String { rawValue }
 
@@ -14,6 +14,7 @@ final class UpdaterModel: ObservableObject {
             case .available: return L("可更新")
             case .upToDate: return L("已是最新")
             case .unknown: return L("无法检查")
+            case .ignored: return L("已忽略")
             }
         }
     }
@@ -40,26 +41,58 @@ final class UpdaterModel: ObservableObject {
     @Published var downloadingID: String?
     @Published var togglingID: String?
     @Published var storeProgress: [String: StoreDownloadState] = [:]
+    @Published var batchActive = false
+    @Published var batchProgress = ""
+    @Published var batchDone = 0
+    @Published var batchTotal = 0
+    @Published private(set) var ignoredKeys: Set<String> = Set(
+        UserDefaults.standard.stringArray(forKey: "ignoredUpdateKeys") ?? []
+    )
 
     private var progressTask: Task<Void, Never>?
     private var samples: [String: (percent: Double, date: Date, rate: Double)] = [:]
+    /// 已触发过“更新完成后刷新”的任务，避免轮询期间重复刷新
+    private var refreshedAfterUpdate: Set<String> = []
 
-    var filtered: [AppUpdate] {
+    private func ignoreKey(_ update: AppUpdate) -> String {
+        "\(update.app.bundleID)@\(update.latestVersion ?? "")"
+    }
+
+    func isIgnored(_ update: AppUpdate) -> Bool {
+        ignoredKeys.contains(ignoreKey(update))
+    }
+
+    func ignore(_ update: AppUpdate) {
+        ignoredKeys.insert(ignoreKey(update))
+        UserDefaults.standard.set(Array(ignoredKeys), forKey: "ignoredUpdateKeys")
+    }
+
+    func unignore(_ update: AppUpdate) {
+        ignoredKeys.remove(ignoreKey(update))
+        UserDefaults.standard.set(Array(ignoredKeys), forKey: "ignoredUpdateKeys")
+    }
+
+    private func matches(_ filter: Filter, _ update: AppUpdate) -> Bool {
         switch filter {
-        case .all: return updates
-        case .available: return updates.filter { $0.isAvailable }
-        case .upToDate: return updates.filter { isUpToDate($0) }
-        case .unknown: return updates.filter { $0.note != nil }
+        case .all:
+            return true
+        case .available:
+            return update.isAvailable && !isIgnored(update)
+        case .upToDate:
+            return isUpToDate(update) && !isIgnored(update)
+        case .unknown:
+            return update.note != nil && !isIgnored(update)
+        case .ignored:
+            return isIgnored(update)
         }
     }
 
+    var filtered: [AppUpdate] {
+        updates.filter { matches(filter, $0) }
+    }
+
     func count(for filter: Filter) -> Int {
-        switch filter {
-        case .all: return updates.count
-        case .available: return updates.filter { $0.isAvailable }.count
-        case .upToDate: return updates.filter { isUpToDate($0) }.count
-        case .unknown: return updates.filter { $0.note != nil }.count
-        }
+        updates.filter { matches(filter, $0) }.count
     }
 
     private func isUpToDate(_ update: AppUpdate) -> Bool {
@@ -85,7 +118,9 @@ final class UpdaterModel: ObservableObject {
         }
 
         updates = found
-        filter = found.contains(where: { $0.isAvailable }) ? .available : .all
+        let availableCount = found.filter { $0.isAvailable }.count
+        UserDefaults.standard.set(availableCount, forKey: "lastKnownUpdateCount")
+        filter = availableCount > 0 ? .available : .all
         checking = false
         checked = true
         lastCheck = Date()
@@ -95,6 +130,109 @@ final class UpdaterModel: ObservableObject {
         if !storeProgress.isEmpty {
             startProgressMonitoring()
         }
+    }
+
+    /// 可一键更新的应用（未忽略的可用更新）
+    var batchCandidates: [AppUpdate] {
+        updates.filter { $0.isAvailable && !isIgnored($0) }
+    }
+
+    /// 顺序更新全部可用应用：
+    /// - Sparkle 直链在验签后下载到“下载”目录
+    /// - App Store 应用通过商店更新页逐个触发
+    func updateAll(notify: @escaping (String) -> Void) async {
+        guard !batchActive, !checking else { return }
+        let pending = batchCandidates
+        guard !pending.isEmpty else {
+            notify(L("没有可更新的应用"))
+            return
+        }
+        batchActive = true
+        batchTotal = pending.count
+        batchDone = 0
+        defer {
+            batchActive = false
+            batchProgress = ""
+        }
+
+        var downloaded = 0
+        var storeTriggered = 0
+        var storeManual = 0
+        var openedStorePage = false
+        var failures = 0
+        var needsPermission = false
+
+        for update in pending {
+            if Task.isCancelled { break }
+            batchProgress = L("正在处理 {0}（{1}/{2}）", [
+                update.app.name,
+                String(describing: (batchDone + 1)),
+                String(describing: (batchTotal))
+            ])
+
+            if let url = update.downloadURL, UpdateDownloader.isDirectPackage(url),
+               url.scheme?.lowercased() == "https", let signature = update.downloadSignature {
+                downloadingID = update.id
+                let result = await UpdateDownloader.download(url, signature: signature, app: update.app)
+                downloadingID = nil
+                switch result {
+                case .saved:
+                    downloaded += 1
+                case let .rejected(reason):
+                    failures += 1
+                    notify(reason)
+                case .failed:
+                    failures += 1
+                }
+            } else if update.storeName != nil {
+                if Preferences.shared.appStoreAutoUpdate {
+                    let outcome = await AppStoreAutomation.startUpdate(
+                        storeName: update.storeName, fallbackName: update.app.name, timeout: 12
+                    )
+                    switch outcome {
+                    case .clicked, .alreadyUpToDate:
+                        storeTriggered += 1
+                    case .needsPermission:
+                        needsPermission = true
+                    case .notFound, .failed:
+                        failures += 1
+                    }
+                    if needsPermission { break }
+                } else {
+                    if !openedStorePage {
+                        AppStoreAutomation.presentUpdatesPage()
+                        openedStorePage = true
+                    }
+                    storeManual += 1
+                }
+            } else {
+                failures += 1
+            }
+            batchDone += 1
+        }
+
+        if needsPermission {
+            AppStoreAutomation.presentUpdatesPage()
+            notify(L("批量更新已暂停：请授予辅助功能权限后再试"))
+            return
+        }
+        let snapshot = await AppStoreAutomation.progressSnapshot()
+        syncStoreProgress(snapshot)
+        if !storeProgress.isEmpty { startProgressMonitoring() }
+        let summary = L("批量更新完成：已下载 {0} 个安装包，商店触发 {1} 个，商店待手动 {2} 个，失败 {3} 个", [
+            String(describing: (downloaded)),
+            String(describing: (storeTriggered)),
+            String(describing: (storeManual)),
+            String(describing: (failures))
+        ])
+        HistoryStore.shared.append(ActivityRecord(
+            kind: .updater,
+            title: L("批量更新应用"),
+            detail: summary,
+            freed: 0,
+            itemCount: downloaded + storeTriggered
+        ))
+        notify(summary)
     }
 
     func openUpdate(_ update: AppUpdate, notify: @escaping (String) -> Void) {
@@ -119,6 +257,16 @@ final class UpdaterModel: ObservableObject {
             switch result {
             case let .saved(file):
                 NSWorkspace.shared.activateFileViewerSelecting([file])
+                HistoryStore.shared.append(ActivityRecord(
+                    kind: .updater,
+                    title: L("下载更新 {0}", [String(describing: (update.app.name))]),
+                    detail: L("{0} → {1}，已保存到下载目录", [
+                        String(describing: (update.app.version)),
+                        String(describing: (update.latestVersion ?? ""))
+                    ]),
+                    freed: 0,
+                    itemCount: 1
+                ))
             case let .rejected(reason):
                 // 校验失败既不落盘也不打开，只把原因告诉用户
                 notify(reason)
@@ -131,6 +279,12 @@ final class UpdaterModel: ObservableObject {
 
     /// 后台触发 App Store 更新，并在模块内跟踪下载进度
     private func openAppStoreUpdate(_ update: AppUpdate, url: URL, notify: @escaping (String) -> Void) {
+        // 默认只打开 App Store 更新页由用户手动确认；自动点击需要用户在设置中显式开启
+        guard Preferences.shared.appStoreAutoUpdate else {
+            AppStoreAutomation.presentUpdatesPage()
+            notify(L("已打开 App Store 更新页，请手动点击「更新」"))
+            return
+        }
         downloadingID = update.id
         Task {
             defer { downloadingID = nil }
@@ -140,6 +294,16 @@ final class UpdaterModel: ObservableObject {
             switch outcome {
             case .clicked:
                 notify(L("已在后台开始更新"))
+                HistoryStore.shared.append(ActivityRecord(
+                    kind: .updater,
+                    title: L("触发更新 {0}", [String(describing: (update.app.name))]),
+                    detail: L("{0} → {1}，已在 App Store 中开始更新", [
+                        String(describing: (update.app.version)),
+                        String(describing: (update.latestVersion ?? ""))
+                    ]),
+                    freed: 0,
+                    itemCount: 1
+                ))
                 let snapshot = await AppStoreAutomation.progressSnapshot()
                 syncStoreProgress(snapshot)
                 startProgressMonitoring()
@@ -216,6 +380,7 @@ final class UpdaterModel: ObservableObject {
         let now = Date()
         var next: [String: StoreDownloadState] = [:]
         var active: Set<String> = []
+        var completed: Set<String> = []
 
         for update in updates where update.isAvailable {
             guard let storeName = update.storeName else { continue }
@@ -246,10 +411,12 @@ final class UpdaterModel: ObservableObject {
                     samples.removeValue(forKey: update.id)
                 case .installed:
                     samples.removeValue(forKey: update.id)
+                    completed.insert(update.id)
                 }
             } else if isInstalledVersionUpToDate(update) {
                 // 已安装的版本追上了商店版本，说明更新完成
                 samples.removeValue(forKey: update.id)
+                completed.insert(update.id)
             } else if let previous = storeProgress[update.id] {
                 // App Store 退出、窗口关闭或更新页还在加载：保留之前的状态，进行中的任务显示为可继续
                 active.insert(update.id)
@@ -265,6 +432,26 @@ final class UpdaterModel: ObservableObject {
             samples.removeValue(forKey: id)
         }
         storeProgress = next
+
+        let toRefresh = completed.filter { refreshedAfterUpdate.insert($0).inserted }
+        if !toRefresh.isEmpty {
+            Task { await self.refreshRows(toRefresh) }
+        }
+    }
+
+    /// 更新完成后重新读取应用版本并刷新列表行（否则旧版本号会一直留在列表里）
+    private func refreshRows(_ ids: Set<String>) async {
+        for id in ids {
+            guard let index = updates.firstIndex(where: { $0.id == id }) else { continue }
+            let app = updates[index].app
+            guard let reread = AppScanner.readApp(app.url) else { continue }
+            var updatedApp = reread
+            updatedApp.size = app.size
+            guard let fresh = await UpdateChecker.recheck(updatedApp) else { continue }
+            if let currentIndex = updates.firstIndex(where: { $0.id == id }) {
+                updates[currentIndex] = fresh
+            }
+        }
     }
 
     private func isInstalledVersionUpToDate(_ update: AppUpdate) -> Bool {
@@ -297,6 +484,7 @@ final class UpdaterModel: ObservableObject {
 struct UpdaterView: View {
     @StateObject private var model = UpdaterModel()
     @EnvironmentObject private var state: AppState
+    @State private var notesUpdate: AppUpdate?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -307,6 +495,41 @@ struct UpdaterView: View {
         .task {
             if !model.checked && !model.checking { await model.check() }
         }
+        .sheet(item: $notesUpdate) { update in
+            releaseNotesSheet(update)
+        }
+    }
+
+    private func releaseNotesSheet(_ update: AppUpdate) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                AppIcon(url: update.app.url, size: 28)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(update.app.name)
+                        .font(.display(15, weight: .bold))
+                        .foregroundStyle(Theme.text)
+                    if let latest = update.latestVersion {
+                        Text(L("版本 {0}", [String(describing: (latest))]))
+                            .font(.numeric(10.5))
+                            .foregroundStyle(Theme.textFaint)
+                    }
+                }
+                Spacer()
+                Button(L("关闭")) { notesUpdate = nil }
+                    .buttonStyle(GhostButtonStyle(compact: true))
+            }
+            Divider().overlay(Theme.stroke)
+            ScrollView {
+                Text(update.releaseNotes ?? L("该应用没有提供更新说明"))
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.text)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .padding(20)
+        .frame(width: 460, height: 340)
+        .background(Theme.background)
     }
 
     private var header: some View {
@@ -327,6 +550,24 @@ struct UpdaterView: View {
                         .font(.numeric(10.5))
                         .foregroundStyle(Theme.textFaint)
                 }
+            } else if model.batchActive {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("\(model.batchDone)/\(model.batchTotal) · \(model.batchProgress)")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(Theme.textDim)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+            } else if !model.batchCandidates.isEmpty {
+                Button {
+                    Task { await model.updateAll { state.showToast($0) } }
+                } label: {
+                    Label(L("全部更新"), systemImage: "arrow.down.circle")
+                }
+                .buttonStyle(PrimaryButtonStyle(compact: true))
+                .disabled(model.downloadingID != nil)
+                .help(L("依次更新所有可用应用：Sparkle 应用会下载到“下载”目录，App Store 应用会打开商店更新页"))
             }
             Button {
                 Task { await model.check() }
@@ -334,7 +575,7 @@ struct UpdaterView: View {
                 Label(model.checking ? L("检查中…") : L("重新检查"), systemImage: "arrow.clockwise")
             }
             .buttonStyle(GhostButtonStyle(compact: true))
-            .disabled(model.checking)
+            .disabled(model.checking || model.batchActive)
         }
         .padding(.horizontal, 26)
         .padding(.top, 22)
@@ -368,7 +609,7 @@ struct UpdaterView: View {
                                   title: model.filter == .available ? L("所有应用都是最新版本") : L("这里没有应用"),
                                   detail: model.filter == .available
                                     ? L("已安装应用的版本与官方发布一致")
-                                    : L("切换上方的分组查看其他检查结果"))
+                                    : (model.filter == .ignored ? L("被忽略的更新会显示在这里，可随时取消忽略") : L("切换上方的分组查看其他检查结果")))
                             .frame(height: 190)
                     } else {
                         listCard
@@ -451,12 +692,27 @@ struct UpdaterView: View {
                             .font(.numeric(9.5, weight: .semibold))
                             .foregroundStyle(Theme.accent)
                     }
+                    if let size = update.downloadSize {
+                        Text(Format.bytes(size))
+                            .font(.numeric(9.5))
+                            .foregroundStyle(Theme.textFaint)
+                    }
                     if let note = update.note {
                         Text(note)
                             .font(.system(size: 9.5))
                             .foregroundStyle(Theme.textFaint)
                             .lineLimit(1)
                     }
+                    if model.isIgnored(update) {
+                        Tag(text: L("已忽略"), color: Theme.textFaint)
+                    }
+                }
+                if let notes = update.releaseNotes, !notes.isEmpty {
+                    Text(notes)
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(Theme.textDim)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                 }
             }
 
@@ -466,13 +722,27 @@ struct UpdaterView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6.5)
+        .contentShape(Rectangle())
+        .contextMenu {
+            if let notes = update.releaseNotes, !notes.isEmpty {
+                Button(L("查看更新说明")) { notesUpdate = update }
+            }
+            if model.isIgnored(update) {
+                Button(L("取消忽略此版本")) { model.unignore(update) }
+            } else if update.isAvailable {
+                Button(L("忽略此版本")) { model.ignore(update) }
+            }
+        }
     }
 
     @ViewBuilder
     private func trailing(_ update: AppUpdate) -> some View {
         switch update.status {
         case .available:
-            if let progress = model.storeProgress[update.id] {
+            if model.isIgnored(update) {
+                Button(L("取消忽略")) { model.unignore(update) }
+                    .buttonStyle(GhostButtonStyle(compact: true))
+            } else if let progress = model.storeProgress[update.id] {
                 downloadProgress(progress, update: update)
             } else if update.downloadURL != nil {
                 if model.downloadingID == update.id {

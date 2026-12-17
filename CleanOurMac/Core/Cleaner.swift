@@ -68,7 +68,8 @@ enum Cleaner {
                     report.freed += entry.size
                     report.removed.append(entry.path)
                 } catch {
-                    needsAdmin.append((entry, safeURL))
+                    // 已在废纸篓内且无法删除时如实报错，不升级为管理员永久删除
+                    report.failures.append((entry.path, error.localizedDescription))
                 }
                 continue
             }
@@ -78,10 +79,14 @@ enum Cleaner {
                 if let resulting = resulting as URL? {
                     report.trashMap[entry.path] = resulting.path
                 }
+                report.trashedBytes += entry.size
                 report.freed += entry.size
                 report.removed.append(entry.path)
             } catch {
                 if requiresFullDiskAccess(safeURL) {
+                    report.failures.append((entry.path, error.localizedDescription))
+                } else if isUnderHome(safeURL) {
+                    // 用户主目录内的文件移入废纸篓失败时只报错，绝不升级为管理员永久删除
                     report.failures.append((entry.path, error.localizedDescription))
                 } else {
                     needsAdmin.append((entry, safeURL))
@@ -111,6 +116,7 @@ enum Cleaner {
             }
         }
 
+        if !report.preview { await MainActor.run { SafeScanCache.shared.invalidate() } }
         notifyFailures(report)
         return report
     }
@@ -148,11 +154,8 @@ enum Cleaner {
 
         // 先退出正在运行的应用及其内置辅助进程，否则移入废纸篓后进程仍会驻留
         await terminateProcesses(of: app)
-        // 一并移除系统登录项与已加载的 launchd 服务
-        await LoginItems.cleanupForUninstall(appName: app.name, bundleID: app.bundleID,
-                                             appURL: app.url,
-                                             selectedLoginItemNames: selectedLoginItemNames)
-
+        // 提前读取应用内置组件信息，便于应用本体移除后再清理关联登录项
+        let appComponents = AppScanner.components(of: app)
         // 先停掉用户域里待删除的 LaunchAgent 服务
         await bootoutUserServices(in: targets.map(\.url))
 
@@ -180,10 +183,11 @@ enum Cleaner {
                 if let resulting = resulting as URL? {
                     report.trashMap[entry.path] = resulting.path
                 }
+                report.trashedBytes += entry.size
                 report.freed += entry.size
                 report.removed.append(entry.path)
             } catch {
-                if requiresFullDiskAccess(safeURL) {
+                if requiresFullDiskAccess(safeURL) || isUnderHome(safeURL) {
                     report.failures.append((entry.path, error.localizedDescription))
                 } else {
                     adminEntries.append((entry, safeURL))
@@ -219,6 +223,16 @@ enum Cleaner {
             }
         }
 
+        // 只有应用本体确实被移除后才清理登录项与后台服务，
+        // 避免因管理员授权被取消导致「应用还在、登录项却先被删掉」的非原子结果
+        if !FS.exists(app.url) {
+            await LoginItems.cleanupForUninstall(appName: app.name, bundleID: app.bundleID,
+                                                 appURL: app.url,
+                                                 selectedLoginItemNames: selectedLoginItemNames,
+                                                 precomputedComponents: appComponents)
+        }
+
+        if !report.preview { await MainActor.run { SafeScanCache.shared.invalidate() } }
         notifyFailures(report)
         return report
     }
@@ -280,6 +294,12 @@ enum Cleaner {
     private static func isInTrash(_ url: URL) -> Bool {
         let home = NSHomeDirectory()
         return url.standardizedFileURL.path.hasPrefix(home + "/.Trash/")
+    }
+
+    /// 用户主目录内的条目应始终可撤回（移入废纸篓），失败时不能回退为管理员永久删除
+    private static func isUnderHome(_ url: URL) -> Bool {
+        let home = NSHomeDirectory()
+        return url.standardizedFileURL.path.hasPrefix(home + "/")
     }
 
     /// 其他应用的沙盒容器、Safari 与邮件数据受 TCC 保护，需要完全磁盘访问权限才能删除

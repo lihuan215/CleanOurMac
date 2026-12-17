@@ -15,7 +15,7 @@ struct PrivacyItem: Identifiable, Hashable {
     var name: String { label.isEmpty ? url.lastPathComponent : label }
 
     enum Category: String, CaseIterable, Identifiable {
-        case browser, recent
+        case browser, recent, shell
 
         var id: String { rawValue }
 
@@ -23,6 +23,7 @@ struct PrivacyItem: Identifiable, Hashable {
             switch self {
             case .browser: return L("浏览器数据")
             case .recent: return L("最近项目")
+            case .shell: return L("终端记录")
             }
         }
 
@@ -30,6 +31,7 @@ struct PrivacyItem: Identifiable, Hashable {
             switch self {
             case .browser: return "safari"
             case .recent: return "clock.arrow.circlepath"
+            case .shell: return "terminal"
             }
         }
 
@@ -37,6 +39,7 @@ struct PrivacyItem: Identifiable, Hashable {
             switch self {
             case .browser: return L("浏览历史、Cookie 与网页缓存")
             case .recent: return L("系统记录的最近打开文件与服务器")
+            case .shell: return L("Shell 命令历史文件")
             }
         }
     }
@@ -70,16 +73,10 @@ enum PrivacyScanner {
             "~/Library/Safari/History.db",
             "~/Library/Safari/Downloads.plist"
         ]),
-        Source(label: L("Safari 缓存"), category: .browser, patterns: [
-            "~/Library/Caches/com.apple.Safari"
-        ]),
         Source(label: L("Chrome 历史记录"), category: .browser, patterns: [
             "~/Library/Application Support/Google/Chrome/*/History",
             "~/Library/Application Support/Google/Chrome/*/Cookies",
             "~/Library/Application Support/Google/Chrome/*/Local Storage"
-        ]),
-        Source(label: L("Chrome 缓存"), category: .browser, patterns: [
-            "~/Library/Caches/Google/Chrome"
         ]),
         Source(label: L("Edge 历史记录"), category: .browser, patterns: [
             "~/Library/Application Support/Microsoft Edge/*/History",
@@ -95,12 +92,24 @@ enum PrivacyScanner {
             "~/Library/Application Support/Firefox/Profiles/*/places.sqlite",
             "~/Library/Application Support/Firefox/Profiles/*/cookies.sqlite"
         ]),
-        Source(label: L("Firefox 缓存"), category: .browser, patterns: [
-            "~/Library/Caches/Firefox"
-        ]),
         Source(label: L("最近使用的文件"), category: .recent, patterns: [
             "~/Library/Application Support/com.apple.sharedfilelist/*.sfl2",
             "~/Library/Application Support/com.apple.sharedfilelist/*.sfl3"
+        ]),
+        Source(label: L("Safari Cookie"), category: .browser, patterns: [
+            "~/Library/Cookies/Cookies.binarycookies"
+        ]),
+        Source(label: L("Safari 网站数据"), category: .browser, patterns: [
+            "~/Library/Safari/WebsiteData"
+        ]),
+        Source(label: L("Safari 表单与搜索记录"), category: .browser, patterns: [
+            "~/Library/Safari/Form Values"
+        ]),
+        Source(label: L("Shell 命令历史"), category: .shell, patterns: [
+            "~/.zsh_history",
+            "~/.zhistory",
+            "~/.bash_history",
+            "~/.local/share/fish/fish_history"
         ])
     ]
 
@@ -183,5 +192,57 @@ enum PrivacyScanner {
 
     static func clearClipboard() {
         NSPasteboard.general.clearContents()
+    }
+
+    // MARK: - Wi-Fi 已保存网络
+
+    /// 查找当前 Wi-Fi 网卡设备名（如 en0）
+    private static func wifiDevice() async -> String? {
+        let result = await Shell.run("/usr/sbin/networksetup", ["-listallhardwareports"], timeout: 10)
+        guard result.ok else { return nil }
+        var currentPort = ""
+        for line in result.output.components(separatedBy: "\n") {
+            let text = line.trimmingCharacters(in: .whitespaces)
+            if text.hasPrefix("Hardware Port:") {
+                currentPort = text.replacingOccurrences(of: "Hardware Port:", with: "")
+                    .trimmingCharacters(in: .whitespaces)
+            } else if text.hasPrefix("Device:") {
+                let lower = currentPort.lowercased()
+                if lower.contains("wi-fi") || lower.contains("airport") || lower.contains("wlan") {
+                    return text.replacingOccurrences(of: "Device:", with: "")
+                        .trimmingCharacters(in: .whitespaces)
+                }
+            }
+        }
+        return nil
+    }
+
+    /// 读取系统已保存（首选）的 Wi-Fi 网络列表
+    static func savedWiFiNetworks() async -> [String] {
+        guard let device = await wifiDevice() else { return [] }
+        let result = await Shell.run("/usr/sbin/networksetup", ["-listpreferredwirelessnetworks", device], timeout: 10)
+        guard result.ok else { return [] }
+        return result.output.components(separatedBy: "\n")
+            .dropFirst()
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && !$0.hasPrefix("Preferred networks") }
+    }
+
+    /// 移除选中的已保存 Wi-Fi 网络（需要管理员授权）
+    static func removeWiFiNetworks(_ names: [String]) async -> (ok: Bool, message: String?) {
+        guard !names.isEmpty else { return (true, nil) }
+        guard let device = await wifiDevice() else {
+            return (false, L("未找到 Wi-Fi 网卡"))
+        }
+        let commands = names.map {
+            "/usr/sbin/networksetup -removepreferredwirelessnetwork \(device) \(Quote.shell($0))"
+        }.joined(separator: "; ")
+        let result = await Privileged.run(
+            commands,
+            prompt: L("CleanOurMac 需要管理员权限来移除已保存的 Wi-Fi 网络。")
+        )
+        if result.ok { return (true, nil) }
+        let detail = result.output.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (false, detail.isEmpty ? L("移除失败") : detail)
     }
 }

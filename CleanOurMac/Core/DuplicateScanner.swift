@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 import CryptoKit
 
 /// 重复文件扫描结果
@@ -70,10 +71,12 @@ enum DuplicateScanner {
     ) -> [DuplicateGroup] {
         report(L("正在收集文件…"), 0.02)
 
-        // 第一阶段：按体积分组
+        // 第一阶段：按逻辑体积分组（用 fileSize 而不是分配大小，避免同一文件在不同卷上分配大小不一致导致漏判）
         let keys: [URLResourceKey] = [.isRegularFileKey, .isSymbolicLinkKey, .isPackageKey,
-                                      .totalFileAllocatedSizeKey, .fileSizeKey, .contentModificationDateKey]
+                                      .fileSizeKey, .contentModificationDateKey]
         var bySize: [Int64: [(url: URL, modified: Date?)]] = [:]
+        // 硬链接指向同一 inode，只保留一份参与比对，避免把同一份数据误判为可回收副本
+        var seenIdentities: Set<String> = []
 
         for root in roots {
             if ScanToken.cancelled(token) { return [] }
@@ -97,8 +100,11 @@ enum DuplicateScanner {
                     continue
                 }
                 guard values.isRegularFile == true else { continue }
-                let size = Int64(values.totalFileAllocatedSize ?? values.fileSize ?? 0)
+                let size = Int64(values.fileSize ?? 0)
                 guard size >= minSize else { continue }
+                if let identity = fileIdentity(url), !seenIdentities.insert(identity).inserted {
+                    continue
+                }
                 bySize[size, default: []].append((url, values.contentModificationDate))
             }
         }
@@ -128,7 +134,7 @@ enum DuplicateScanner {
             for item in items {
                 if ScanToken.cancelled(token) { break }
                 processed += 1
-                guard let edge = edgeDigest(url: item.url, size: size) else { continue }
+                guard let edge = edgeDigest(url: item.url, size: size, token: token) else { continue }
                 let key = "\(size)-\(edge)"
                 prefixed[key, default: (size, [])].items.append(item)
             }
@@ -139,33 +145,53 @@ enum DuplicateScanner {
         let narrowed = prefixed.filter { $0.value.items.count > 1 }
         guard !narrowed.isEmpty else { return [] }
 
-        // 第三阶段：全量 SHA-256
+        // 第三阶段：全量 SHA-256（并发哈希，瓶颈阶段）
         report(L("正在校验文件内容…"), 0.5)
-        var groups: [DuplicateGroup] = []
-        var checked = 0
-        let total = narrowed.values.reduce(0) { $0 + $1.items.count }
-
+        struct Pending {
+            let size: Int64
+            let url: URL
+            let modified: Date?
+        }
+        var pending: [Pending] = []
         for (_, entry) in narrowed {
-            if ScanToken.cancelled(token) { break }
-            var byHash: [String: [(url: URL, modified: Date?)]] = [:]
             for item in entry.items {
-                if ScanToken.cancelled(token) { break }
-                autoreleasepool {
-                    guard let digest = fullDigest(url: item.url) else { return }
-                    byHash[digest, default: []].append(item)
-                }
-                checked += 1
+                pending.append(Pending(size: entry.size, url: item.url, modified: item.modified))
             }
+        }
+        guard !pending.isEmpty else { return [] }
 
-            for (digest, items) in byHash where items.count > 1 {
-                let files = items
-                    .map { DuplicateFile(url: $0.url, size: entry.size, modified: $0.modified) }
-                    .sorted { ($0.modified ?? .distantPast) < ($1.modified ?? .distantPast) }
-                groups.append(DuplicateGroup(hash: "\(entry.size)-\(digest)", size: entry.size, files: files))
+        var digests = [String?](repeating: nil, count: pending.count)
+        let digestLock = NSLock()
+        var checked = 0
+        let total = pending.count
+        DispatchQueue.concurrentPerform(iterations: total) { index in
+            if ScanToken.cancelled(token) { return }
+            let item = pending[index]
+            let digest = autoreleasepool { fullDigest(url: item.url, token: token) }
+            digestLock.lock()
+            digests[index] = digest
+            checked += 1
+            let done = checked
+            digestLock.unlock()
+            if done % 16 == 0 || done == total {
+                report(L("正在校验文件内容…"), min(1, 0.5 + 0.5 * Double(done) / Double(total)))
             }
+        }
 
-            let ratio = 0.5 + 0.5 * (Double(checked) / Double(max(1, total)))
-            report(L("正在校验文件内容…"), min(1, ratio))
+        var byKey: [String: [DuplicateFile]] = [:]
+        for (index, item) in pending.enumerated() {
+            guard let digest = digests[index] else { continue }
+            let key = "\(item.size)-\(digest)"
+            byKey[key, default: []].append(
+                DuplicateFile(url: item.url, size: item.size, modified: item.modified)
+            )
+        }
+        let groups: [DuplicateGroup] = byKey.compactMap { key, files in
+            guard files.count > 1 else { return nil }
+            let sorted = files.sorted {
+                ($0.modified ?? .distantPast) < ($1.modified ?? .distantPast)
+            }
+            return DuplicateGroup(hash: key, size: sorted[0].size, files: sorted)
         }
 
         report(L("整理结果…"), 1)
@@ -177,8 +203,16 @@ enum DuplicateScanner {
 
     // MARK: - 哈希
 
+    /// 文件的物理身份（设备号 + inode），用于识别硬链接
+    private static func fileIdentity(_ url: URL) -> String? {
+        var info = stat()
+        guard lstat(url.path, &info) == 0 else { return nil }
+        return "\(info.st_dev)-\(info.st_ino)"
+    }
+
     /// 首尾各 4KB 的哈希，用来快速排除不同文件
-    private static func edgeDigest(url: URL, size: Int64) -> String? {
+    private static func edgeDigest(url: URL, size: Int64, token: ScanToken?) -> String? {
+        guard !ScanToken.cancelled(token) else { return nil }
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? handle.close() }
 
@@ -194,13 +228,14 @@ enum DuplicateScanner {
     }
 
     /// 全量哈希，1MB 分片读取避免占用内存
-    private static func fullDigest(url: URL) -> String? {
+    private static func fullDigest(url: URL, token: ScanToken?) -> String? {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? handle.close() }
 
         var hasher = SHA256()
         var empty = true
         while true {
+            guard !ScanToken.cancelled(token) else { return nil }
             guard let data = try? handle.read(upToCount: 1 << 20), !data.isEmpty else { break }
             empty = false
             hasher.update(data: data)

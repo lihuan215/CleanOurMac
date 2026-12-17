@@ -104,6 +104,33 @@ struct RuleResult: Identifiable {
     var selectedByDefault: Bool { rule.defaultSelected && rule.risk == .safe }
 }
 
+// MARK: - 安全规则扫描缓存
+
+/// 概览、智能扫描、菜单栏快速清理共用的安全规则体检缓存，避免同一轮操作重复遍历磁盘
+@MainActor
+final class SafeScanCache {
+    static let shared = SafeScanCache()
+
+    private var results: [RuleResult] = []
+    private var storedAt: Date?
+    private let ttl: TimeInterval = 120
+
+    func cached() -> [RuleResult]? {
+        guard let storedAt, Date().timeIntervalSince(storedAt) < ttl else { return nil }
+        return results
+    }
+
+    func store(_ results: [RuleResult]) {
+        self.results = results
+        storedAt = Date()
+    }
+
+    func invalidate() {
+        results = []
+        storedAt = nil
+    }
+}
+
 // MARK: - 清理报告
 
 struct CleanReport {
@@ -116,6 +143,8 @@ struct CleanReport {
     var skipped = 0
     /// 原路径 -> 废纸篓路径，用于撤销还原
     var trashMap: [String: String] = [:]
+    /// 其中被移到废纸篓的条目体积：只有清空废纸篓后才真正释放
+    var trashedBytes: Int64 = 0
 
     var removedCount: Int { removed.count }
     var isPreview: Bool { preview }

@@ -95,6 +95,35 @@ final class TreemapAndSpaceTests: XCTestCase {
         let children = SpaceScanner.children(of: root, in: snap)
         XCTAssertEqual(children.reduce(0) { $0 + $1.size }, snap.total)
     }
+
+    func testSpaceFolderCompositionAndSmartSkip() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("CleanOurMacComposition-\(UUID().uuidString)")
+        let videos = root.appendingPathComponent("Movies")
+        let docs = root.appendingPathComponent("Docs")
+        let noise = root.appendingPathComponent("node_modules")
+        let hidden = root.appendingPathComponent(".hidden")
+        for dir in [videos, docs, noise, hidden] {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        defer { try? fm.removeItem(at: root) }
+        try Data(repeating: 0x01, count: 10_000).write(to: videos.appendingPathComponent("a.mp4"))
+        try Data(repeating: 0x02, count: 6_000).write(to: docs.appendingPathComponent("b.pdf"))
+        try Data(repeating: 0x03, count: 8_000).write(to: noise.appendingPathComponent("big.js"))
+        try Data(repeating: 0x04, count: 8_000).write(to: hidden.appendingPathComponent("secret.bin"))
+
+        let skipped = SpaceScanner.measure(root: root, options: SpaceScanOptions(skipNoise: true), progress: { _ in })
+        let key = SpaceScanner.canonical(root).path
+        let rootChildren = SpaceScanner.children(of: root, in: skipped)
+        XCTAssertEqual(rootChildren.map(\.name).sorted(), ["Docs", "Movies"])
+        let movies = try XCTUnwrap(rootChildren.first { $0.name == "Movies" })
+        XCTAssertEqual(movies.category, .video)
+        XCTAssertGreaterThan(movies.composition[.video] ?? 0, 0)
+        XCTAssertGreaterThan(skipped.categoryTotals[key]?[.document] ?? 0, 0)
+
+        let full = SpaceScanner.measure(root: root, options: SpaceScanOptions(skipNoise: false), progress: { _ in })
+        XCTAssertGreaterThan(full.total, skipped.total)
+    }
 }
 
 final class OrphanGroupTests: XCTestCase {
@@ -113,6 +142,105 @@ final class OrphanGroupTests: XCTestCase {
         XCTAssertEqual(groups.first?.key, "com.example.app")
         XCTAssertEqual(groups.first?.totalSize, 300)
         XCTAssertEqual(groups.first?.residues.count, 2)
+    }
+}
+
+final class OrphanIdentityTests: XCTestCase {
+    private func makeTempDirectory() throws -> URL {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("CleanOurMacOrphan-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        return base
+    }
+
+    func testLiveBundleOwnsDerivedArtifactName() {
+        let parsed = OrphanScanner.parseKey("com.google.GoogleUpdater.binarycookies")
+        let live = OrphanScanner.InstalledIndex(ids: ["com.google.GoogleUpdater"])
+        XCTAssertTrue(live.matches(parsed))
+
+        let gone = OrphanScanner.InstalledIndex(ids: [])
+        XCTAssertFalse(gone.matches(parsed))
+    }
+
+    func testLaunchServicesLookupUsesOwnerPrefix() {
+        let parsed = OrphanScanner.parseKey("com.example.helper.binarycookies")
+        var lookedUp: [String] = []
+        let live = OrphanScanner.InstalledIndex(ids: [], bundleLookup: { id in
+            lookedUp.append(id)
+            return id.lowercased() == "com.example.helper"
+        })
+        XCTAssertTrue(live.matches(parsed))
+        XCTAssertTrue(lookedUp.contains("com.example.helper"))
+    }
+
+    func testIgnoreRulesMatchDerivedNamesOnDotBoundary() {
+        XCTAssertTrue(OrphanScanner.shouldIgnore("com.google.GoogleUpdater.binarycookies"))
+        XCTAssertTrue(OrphanScanner.shouldIgnore("com.google.GoogleUpdater.wake"))
+        XCTAssertFalse(OrphanScanner.shouldIgnore("com.google.GoogleUpdaterish"))
+    }
+
+    func testOrphanWithNoLiveOwnerStillReported() {
+        let parsed = OrphanScanner.parseKey("com.vendor.gone.binarycookies")
+        XCTAssertFalse(OrphanScanner.shouldIgnore(parsed.key))
+        let live = OrphanScanner.InstalledIndex(ids: ["com.vendor.other"])
+        XCTAssertFalse(live.matches(parsed))
+    }
+
+    func testLiveLaunchdServiceContributesIDsAndAppBundle() throws {
+        let root = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let app = root.appendingPathComponent("TestUpdater.app", isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: app.appendingPathComponent("Contents/MacOS"), withIntermediateDirectories: true
+        )
+        let info: [String: Any] = [
+            "CFBundleIdentifier": "com.example.testupdater",
+            "CFBundleDisplayName": "TestUpdater",
+            "CFBundleExecutable": "TestUpdater"
+        ]
+        let infoData = try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+        try infoData.write(to: app.appendingPathComponent("Contents/Info.plist"))
+        let binary = app.appendingPathComponent("Contents/MacOS/TestUpdater")
+        try Data("#!/bin/sh\n".utf8).write(to: binary)
+
+        let agents = root.appendingPathComponent("LaunchAgents", isDirectory: true)
+        try FileManager.default.createDirectory(at: agents, withIntermediateDirectories: true)
+        let plist: [String: Any] = [
+            "Label": "com.example.testupdater.wake",
+            "ProgramArguments": [binary.path, "--wake-all"],
+            "AssociatedBundleIdentifiers": ["com.example.testupdater.helper"]
+        ]
+        let plistData = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+        try plistData.write(to: agents.appendingPathComponent("com.example.testupdater.wake.plist"))
+
+        let services = OrphanScanner.liveLaunchdServices(in: [agents])
+        XCTAssertEqual(services.count, 1)
+        XCTAssertEqual(services.first?.associatedBundleIDs, ["com.example.testupdater.helper"])
+        XCTAssertEqual(services.first?.appURL?.standardizedFileURL.path, app.standardizedFileURL.path)
+
+        let ids = OrphanScanner.InstalledIndex.launchdBundleIDs(in: [agents])
+        XCTAssertTrue(ids.contains("com.example.testupdater.helper"))
+        XCTAssertTrue(ids.contains("com.example.testupdater"))
+        XCTAssertTrue(ids.contains("com.example.testupdater.wake"))
+    }
+
+    func testDeadLaunchdProgramIsNotLive() throws {
+        let root = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let agents = root.appendingPathComponent("LaunchAgents", isDirectory: true)
+        try FileManager.default.createDirectory(at: agents, withIntermediateDirectories: true)
+        let plist: [String: Any] = [
+            "Label": "com.example.gone.wake",
+            "ProgramArguments": [root.appendingPathComponent("Missing.app/Contents/MacOS/Missing").path],
+            "AssociatedBundleIdentifiers": ["com.example.gone"]
+        ]
+        let plistData = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+        try plistData.write(to: agents.appendingPathComponent("com.example.gone.wake.plist"))
+
+        XCTAssertTrue(OrphanScanner.liveLaunchdServices(in: [agents]).isEmpty)
+        XCTAssertTrue(OrphanScanner.InstalledIndex.launchdBundleIDs(in: [agents]).isEmpty)
     }
 }
 
@@ -169,5 +297,309 @@ final class QuoteTests: XCTestCase {
         XCTAssertEqual(Quote.appleScript("say \"hi\""), "say \\\"hi\\\"")
         XCTAssertEqual(Quote.appleScript("C:\\tmp"), "C:\\\\tmp")
         XCTAssertEqual(Quote.appleScript("a\nb\rc"), "a\\nb\\rc")
+    }
+}
+
+final class DuplicateScannerTests: XCTestCase {
+    private func makeTempDirectory() throws -> URL {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("CleanOurMacTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        return base
+    }
+
+    func testFindsExactDuplicatesOnly() async throws {
+        let base = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: base) }
+
+        let same = Data(repeating: 0xAB, count: 4096)
+        try same.write(to: base.appendingPathComponent("a.bin"))
+        try same.write(to: base.appendingPathComponent("b.bin"))
+        try Data(repeating: 0xCD, count: 4096).write(to: base.appendingPathComponent("c.bin"))
+
+        let groups = await DuplicateScanner.scan(roots: [base], minSize: 1) { _ in }
+        XCTAssertEqual(groups.count, 1)
+        XCTAssertEqual(groups.first?.files.count, 2)
+        let names = Set(groups.first?.files.map(\.name) ?? [])
+        XCTAssertEqual(names, ["a.bin", "b.bin"])
+    }
+
+    func testIgnoresHardLinksOfSameFile() async throws {
+        let base = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: base) }
+
+        let original = base.appendingPathComponent("orig.bin")
+        let copy = base.appendingPathComponent("copy.bin")
+        let hardlink = base.appendingPathComponent("link.bin")
+        let data = Data(repeating: 0x5A, count: 4096)
+        try data.write(to: original)
+        try data.write(to: copy)
+        XCTAssertEqual(link(original.path, hardlink.path), 0)
+
+        let groups = await DuplicateScanner.scan(roots: [base], minSize: 1) { _ in }
+        XCTAssertEqual(groups.count, 1)
+        // 硬链接指向同一 inode，只保留其中一份参与比对：组内应只有 2 个独立文件
+        XCTAssertEqual(groups.first?.files.count, 2)
+    }
+}
+
+final class LoginItemHealthTests: XCTestCase {
+    private func makeTempDirectory() throws -> URL {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("CleanOurMacLoginHealth-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        return base
+    }
+
+    private func makeExecutable(_ url: URL) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
+                                                withIntermediateDirectories: true)
+        try Data("#!/bin/sh\nexit 0\n".utf8).write(to: url)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+    }
+
+    func testExistingExecutableIsHealthy() {
+        let inspected = LoginItems.inspectProgram("/bin/ls")
+        XCTAssertEqual(inspected.cleanPath, "/bin/ls")
+        XCTAssertNil(inspected.broken)
+    }
+
+    func testMissingAbsoluteProgramIsMissingProgram() throws {
+        let root = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let missing = root.appendingPathComponent("tool").path
+        let inspected = LoginItems.inspectProgram(missing)
+        XCTAssertEqual(inspected.cleanPath, missing)
+        XCTAssertEqual(inspected.broken, .missingProgram)
+    }
+
+    func testNonExecutableFileIsMissingProgram() throws {
+        let root = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appendingPathComponent("not-executable")
+        try Data("text".utf8).write(to: file)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path)
+        XCTAssertEqual(LoginItems.inspectProgram(file.path).broken, .missingProgram)
+    }
+
+    func testMissingHostAppIsMissingApp() throws {
+        let root = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = root.appendingPathComponent("Fake.app", isDirectory: true)
+        let binary = app.appendingPathComponent("Contents/MacOS/Fake")
+        try makeExecutable(binary)
+
+        let healthy = LoginItems.inspectProgram(binary.path)
+        XCTAssertNil(healthy.broken)
+        XCTAssertEqual(healthy.hostAppPath, app.path)
+
+        try FileManager.default.removeItem(at: app)
+        let removedApp = LoginItems.inspectProgram(binary.path)
+        XCTAssertEqual(removedApp.broken, .missingApp)
+        XCTAssertEqual(removedApp.hostAppPath, app.path)
+    }
+
+    func testMissingExecutableInsideExistingAppIsMissingProgram() throws {
+        let root = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = root.appendingPathComponent("Fake.app", isDirectory: true)
+        let binary = app.appendingPathComponent("Contents/MacOS/Fake")
+        try makeExecutable(binary)
+        try FileManager.default.removeItem(at: binary)
+
+        let inspected = LoginItems.inspectProgram(binary.path)
+        XCTAssertEqual(inspected.broken, .missingProgram)
+        XCTAssertEqual(inspected.hostAppPath, app.path)
+    }
+
+    func testRelativePathAndCommandNameAreNotGuessed() {
+        XCTAssertNil(LoginItems.inspectProgram("echo").broken)
+        XCTAssertNil(LoginItems.inspectProgram("bin/tool").broken)
+        XCTAssertNil(LoginItems.inspectProgram("").broken)
+        XCTAssertNil(LoginItems.inspectProgram("   ").broken)
+    }
+
+    func testHostAppPathExtractsFirstAppComponent() {
+        XCTAssertEqual(
+            LoginItems.hostAppPath(in: "/Applications/Foo.app/Contents/Library/LoginItems/Helper.app/Contents/MacOS/Helper"),
+            "/Applications/Foo.app"
+        )
+        XCTAssertEqual(LoginItems.hostAppPath(in: "/Applications/Foo.app/Contents/MacOS/Foo"),
+                       "/Applications/Foo.app")
+        XCTAssertNil(LoginItems.hostAppPath(in: "/usr/local/bin/tool"))
+    }
+
+    func testLoginAppPathExistence() throws {
+        let root = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        XCTAssertNil(LoginItems.inspectLoginApp(path: nil))
+        XCTAssertNil(LoginItems.inspectLoginApp(path: ""))
+        XCTAssertNil(LoginItems.inspectLoginApp(path: "   "))
+
+        let app = root.appendingPathComponent("Fake.app", isDirectory: true)
+        try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
+        XCTAssertNil(LoginItems.inspectLoginApp(path: app.path))
+
+        try FileManager.default.removeItem(at: app)
+        XCTAssertEqual(LoginItems.inspectLoginApp(path: app.path), .missingApp)
+    }
+
+    func testParseBackgroundTasksMarksMissingTargetsFirst() throws {
+        let root = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let live = root.appendingPathComponent("LiveTask")
+        try Data("live".utf8).write(to: live)
+        let missing = root.appendingPathComponent("Gone.app/Contents/MacOS/Gone").path
+
+        let output = """
+        #1:
+        \tUUID: 11111111-1111-1111-1111-111111111111
+        \tName: Live Task
+        \tType: app (0x2)
+        \tDisposition: [enabled, allowed, notified]
+        \tURL: \(live.path)
+         #2:
+        \tUUID: 22222222-2222-2222-2222-222222222222
+        \tName: Gone Helper
+        \tType: login item (0x4)
+        \tDisposition: [disabled, allowed]
+        \tURL: \(missing)
+        """
+
+        let items = LoginItems.parseBackgroundTasks(output)
+        XCTAssertEqual(items.count, 2)
+        XCTAssertEqual(items.first?.name, "Gone Helper")
+        XCTAssertEqual(items.first?.type, "login item")
+        XCTAssertEqual(items.first?.enabled, false)
+        XCTAssertEqual(items.first?.targetMissing, true)
+        XCTAssertEqual(items.last?.name, "Live Task")
+        XCTAssertEqual(items.last?.enabled, true)
+        XCTAssertEqual(items.last?.targetMissing, false)
+    }
+
+    func testParseBackgroundTasksDecodesFileURL() throws {
+        let root = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let live = root.appendingPathComponent("Task")
+        try Data("live".utf8).write(to: live)
+
+        let output = """
+        #1:
+        \tName: File URL Task
+        \tType: agent (0x1)
+        \tDisposition: [enabled]
+        \tURL: file://\(live.path)
+        """
+
+        let items = LoginItems.parseBackgroundTasks(output)
+        XCTAssertEqual(items.count, 1)
+        XCTAssertEqual(items.first?.path, live.path)
+        XCTAssertEqual(items.first?.targetMissing, false)
+    }
+
+    func testDaemonExecutableOwnedByRootIsNotMissing() throws {
+        let root = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        // 模拟 root 拥有、当前用户无权执行的 0544 特权助手：owner 无执行位、other 有执行位
+        let helper = root.appendingPathComponent("clash-verge-service")
+        try Data("bin".utf8).write(to: helper)
+        try FileManager.default.setAttributes([.posixPermissions: 0o401], ofItemAtPath: helper.path)
+
+        XCTAssertNil(LoginItems.inspectProgram(helper.path, runsAsRoot: true).broken)
+        XCTAssertEqual(LoginItems.inspectProgram(helper.path, runsAsRoot: false).broken, .missingProgram)
+    }
+
+    func testDirectoryProgramIsMissing() throws {
+        let root = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let directory = root.appendingPathComponent("not-a-tool", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+
+        XCTAssertEqual(LoginItems.inspectProgram(directory.path, runsAsRoot: true).broken, .missingProgram)
+        XCTAssertEqual(LoginItems.inspectProgram(directory.path, runsAsRoot: false).broken, .missingProgram)
+    }
+
+    func testParsePackageID() {
+        let output = """
+        volume: /
+        path: /Library/LaunchAgents/com.tendyron.launchd.monitor_CCB.plist
+
+        pkgid: com.tendyron.pkg.CCBUKeyTool
+        pkg-version: 1.0
+        """
+        XCTAssertEqual(LoginItems.parsePackageID(fromFileInfo: output), "com.tendyron.pkg.CCBUKeyTool")
+        XCTAssertNil(LoginItems.parsePackageID(fromFileInfo: "volume: /\npath: /tmp/foo\n"))
+    }
+
+    func testReceiptAppPathsAndMissingDetection() {
+        let files = """
+        Applications
+        Applications/TendyronTokenApp_CCB.app
+        Applications/TendyronTokenApp_CCB.app/Contents
+        Applications/TendyronTokenApp_CCB.app/Contents/Info.plist
+        Applications/TendyronTokenApp_CCB.app/Contents/PlugIns/TendyronToken_CCB.appex
+        Library/LaunchAgents
+        Library/LaunchAgents/com.tendyron.launchd.monitor_CCB.plist
+        """
+        XCTAssertEqual(LoginItems.receiptAppPaths(fromFiles: files), ["/Applications/TendyronTokenApp_CCB.app"])
+        XCTAssertEqual(LoginItems.missingReceiptApps(fromFiles: files, exists: { _ in false }),
+                       ["/Applications/TendyronTokenApp_CCB.app"])
+        XCTAssertEqual(LoginItems.missingReceiptApps(fromFiles: files, exists: { path in
+            path == "/Applications/TendyronTokenApp_CCB.app"
+        }), [])
+
+        // 应用内置的 Helper.app 不算顶层应用
+        let nested = """
+        Applications/Foo.app
+        Applications/Foo.app/Contents/Library/LoginItems/Helper.app
+        """
+        XCTAssertEqual(LoginItems.receiptAppPaths(fromFiles: nested), ["/Applications/Foo.app"])
+
+        // 安装包登记多个应用时，只要还有一个存在就不判定为关联应用已删除
+        let multi = """
+        Applications/A.app
+        Applications/B.app
+        """
+        XCTAssertEqual(LoginItems.missingReceiptApps(fromFiles: multi, exists: { path in
+            path == "/Applications/A.app"
+        }), [])
+        XCTAssertEqual(LoginItems.missingReceiptApps(fromFiles: multi, exists: { _ in false }),
+                       ["/Applications/A.app", "/Applications/B.app"])
+    }
+
+    func testAssociatedAppMissingLogic() {
+        let ids = ["io.github.clash-verge-rev.clash-verge-rev"]
+        XCTAssertTrue(LoginItems.associatedAppIsMissing(
+            bundleIDs: ids, installedBundleIDs: [], hostAppExists: false
+        ))
+        XCTAssertFalse(LoginItems.associatedAppIsMissing(
+            bundleIDs: ids, installedBundleIDs: [ids[0].uppercased()], hostAppExists: false
+        ))
+        XCTAssertFalse(LoginItems.associatedAppIsMissing(
+            bundleIDs: ids, installedBundleIDs: [], hostAppExists: true
+        ))
+        XCTAssertFalse(LoginItems.associatedAppIsMissing(
+            bundleIDs: [], installedBundleIDs: [], hostAppExists: false
+        ))
+    }
+
+    func testRemovalCommandQuotesServiceAndPlist() {
+        let command = LoginItems.removalCommand(
+            domain: "system",
+            label: "com.example.daemon",
+            plistPath: "/Library/LaunchDaemons/com.example.daemon.plist"
+        )
+        XCTAssertEqual(
+            command,
+            "launchctl bootout 'system/com.example.daemon' 2>/dev/null; rm -rf '/Library/LaunchDaemons/com.example.daemon.plist'"
+        )
+
+        let agent = LoginItems.removalCommand(
+            domain: "gui/501",
+            label: "com.example.agent",
+            plistPath: "/Library/LaunchAgents/com.example.agent.plist"
+        )
+        XCTAssertTrue(agent.contains("launchctl bootout 'gui/501/com.example.agent'"))
+        XCTAssertTrue(agent.contains("rm -rf '/Library/LaunchAgents/com.example.agent.plist'"))
     }
 }

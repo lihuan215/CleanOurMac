@@ -1,4 +1,5 @@
 import Foundation
+import AppKit
 import UniformTypeIdentifiers
 
 /// 邮件附件缓存中的一个文件
@@ -38,6 +39,11 @@ struct MailAttachment: Identifiable, Hashable {
 
 /// 邮件附件扫描：覆盖沙盒与旧版邮件目录
 enum MailScanner {
+    /// 「邮件」App 是否正在运行（运行中清理附件缓存可能导致已打开邮件需要重新下载附件）
+    static var isMailRunning: Bool {
+        NSWorkspace.shared.runningApplications.contains { $0.bundleIdentifier == "com.apple.mail" }
+    }
+
     private static var mailRoots: [URL] {
         let templates = [
             "~/Library/Containers/com.apple.mail/Data/Library/Mail Downloads",

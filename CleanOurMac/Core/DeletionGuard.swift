@@ -23,6 +23,7 @@ enum DeletionGuard {
             // 隐私与邮件模块会清理 Safari 历史、邮件附件
             home + "/Library/Safari",
             home + "/Library/Mail",
+            home + "/Library/Mail Downloads",
             home + "/Library/Caches",
             home + "/Library/Logs",
             home + "/Library/Preferences",
@@ -66,13 +67,20 @@ enum DeletionGuard {
             "/Library/Screen Savers",
             "/Library/Services",
             "/Library/Extensions",
-            "/private/var/db/receipts"
+            "/private/var/db/receipts",
+            // 外接卷：仅允许删除卷内子项，卷根目录本身受保护
+            "/Volumes"
         ].map(canonicalPath)
     }()
 
     /// 允许直接删除的特定叶子路径（本身就是一个缓存目录，而不是目录的子项）
     private static let allowedExactPaths: Set<String> = Set([
-        NSHomeDirectory() + "/Library/Developer/Xcode/ModuleCache.noindex"
+        NSHomeDirectory() + "/Library/Developer/Xcode/ModuleCache.noindex",
+        // 隐私清理中的 Shell 命令历史文件
+        NSHomeDirectory() + "/.zsh_history",
+        NSHomeDirectory() + "/.zhistory",
+        NSHomeDirectory() + "/.bash_history",
+        NSHomeDirectory() + "/.local/share/fish/fish_history"
     ].map(canonicalPath))
 
     /// 即使位于白名单目录内也绝对不可删除的关键路径（精确匹配）
@@ -166,7 +174,7 @@ enum DeletionGuard {
     }
 
     /// 用户主目录下的普通目录（非隐藏、非 Library）允许用户主动选择后清理其子项，
-    /// 供大文件、重复文件、相似图片与空间分析等模块使用；隐藏目录与 ~/Library 仍受白名单限制
+    /// 供大文件、重复文件、相似图片与磁盘分析等模块使用；隐藏目录与 ~/Library 仍受白名单限制
     private static func isOrdinaryHomePath(_ path: String) -> Bool {
         let home = canonicalPath(NSHomeDirectory())
         guard isStrictDescendant(path, of: home) else { return false }
@@ -200,6 +208,8 @@ enum DeletionGuard {
         // 媒体资料库（照片图库、音乐/视频资料库）整体不可删
         if MediaLibraryGuard.isProtected(URL(fileURLWithPath: path)) { return true }
         if protectedExactPaths.contains(path) { return true }
+        // 外接卷的卷根目录本身不可删除，只允许删除卷内子项
+        if immediateChildName(of: "/Volumes", in: path) != nil { return true }
         for prefix in protectedPrefixes where path == prefix || path.hasPrefix(prefix + "/") {
             return true
         }

@@ -40,6 +40,15 @@ struct OrphanGroup: Identifiable {
 
     var id: String { key.lowercased() }
     var totalSize: Int64 { residues.reduce(0) { $0 + $1.size } }
+
+    /// 便于阅读的短名称：反向域名取最后一段（com.example.App -> App）
+    var displayName: String {
+        let parts = key.split(separator: ".").map(String.init)
+        if let last = parts.last, parts.count >= 2, !last.isEmpty {
+            return last
+        }
+        return key
+    }
 }
 
 /// 扫描应用已卸载但数据仍留在 Library 里的残留
@@ -47,10 +56,15 @@ enum OrphanScanner {
 
     // MARK: - 入口
 
-    static func scan() -> [OrphanResidue] {
+    static func scan(token: ScanToken? = nil) -> [OrphanResidue] {
         let installed = InstalledIndex()
         var results: [OrphanResidue] = []
         var seen = Set<String>()
+        // 扫描预算：避免异常目录或慢速磁盘拖住整个界面
+        let deadline = Date().addingTimeInterval(60)
+        func shouldStop() -> Bool {
+            ScanToken.cancelled(token) || Date() > deadline
+        }
 
         func append(_ url: URL, parsed: ParsedKey, reason: OrphanResidue.Reason,
                     info: (size: Int64, modified: Date?, isDirectory: Bool)? = nil,
@@ -71,11 +85,13 @@ enum OrphanScanner {
 
         // 1. 按 bundle id / 签名 Team 扫描应用数据位置
         for location in bundleLocations {
+            if shouldStop() { break }
             guard let entries = try? FileManager.default.contentsOfDirectory(
                 at: location.url, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]
             ) else { continue }
 
             for url in entries {
+                if shouldStop() { break }
                 let name = url.lastPathComponent
                 if location.isPlist && !name.hasSuffix(".plist") { continue }
                 if location.programAware, let program = launchProgram(of: url),
@@ -86,31 +102,33 @@ enum OrphanScanner {
 
                 let parsed = parseKey(name)
                 guard isCandidate(parsed, location: location), !shouldIgnore(parsed.key) else { continue }
+                // 存活索引包含已装应用、运行进程、LaunchAgents/Daemons 指向的组件，
+                // 并通过点分前缀归属与 LaunchServices 查询兜底
                 if installed.matches(parsed) { continue }
-                if !parsed.key.contains(".") || NSWorkspace.shared.urlForApplication(withBundleIdentifier: parsed.key) == nil {
-                    let reason: OrphanResidue.Reason
-                    if parsed.teamID != nil {
-                        reason = .teamID
-                    } else if location.programAware || location.url.path.contains("PrivilegedHelperTools") {
-                        reason = .service
-                    } else {
-                        reason = .bundleID
-                    }
-                    // 空目录只针对带团队前缀的容器/应用脚本，避免误伤仍有用的空壳数据
-                    let allowEmpty = parsed.teamID != nil
-                    append(url, parsed: parsed, reason: reason, allowEmpty: allowEmpty)
+                let reason: OrphanResidue.Reason
+                if parsed.teamID != nil {
+                    reason = .teamID
+                } else if location.programAware || location.url.path.contains("PrivilegedHelperTools") {
+                    reason = .service
+                } else {
+                    reason = .bundleID
                 }
+                // 空目录只针对带团队前缀的容器/应用脚本，避免误伤仍有用的空壳数据
+                let allowEmpty = parsed.teamID != nil
+                append(url, parsed: parsed, reason: reason, allowEmpty: allowEmpty)
             }
         }
 
         // 2. 按目录名称推测（历史版本或不用 bundle id 命名的数据目录）
         for location in nameLocations {
+            if shouldStop() { break }
             guard let entries = try? FileManager.default.contentsOfDirectory(
                 at: location.url, includingPropertiesForKeys: [.contentModificationDateKey],
                 options: [.skipsHiddenFiles]
             ) else { continue }
 
             for url in entries {
+                if shouldStop() { break }
                 let name = url.lastPathComponent
                 guard !name.hasPrefix("."), !name.hasPrefix("@"), !name.contains(".") else { continue }
                 var isDir: ObjCBool = false
@@ -226,7 +244,6 @@ enum OrphanScanner {
         "group.com.apple.",
         "systemgroup.com.apple.",
         "com.cleanourmac",
-        "com.google.",
         "org.cups.",
         "com.oracle.",
         "group.is.workflow.",
@@ -278,11 +295,22 @@ enum OrphanScanner {
     /// 名称推测只针对长期未改动的目录，尽量降低误报
     private static let nameMinAge: TimeInterval = 60 * 24 * 3600
 
-    private static func shouldIgnore(_ key: String) -> Bool {
+    static func shouldIgnore(_ key: String) -> Bool {
         let lower = key.lowercased()
-        if ignoredExact.contains(lower) { return true }
+        if ignoredTokens.contains(where: { lower.contains($0) }) { return true }
         if ignoredPrefixes.contains(where: { lower.hasPrefix($0) }) { return true }
-        return ignoredTokens.contains(where: { lower.contains($0) })
+        // 按点边界匹配派生名：com.google.googleupdater 覆盖 .binarycookies / .wake 等
+        for prefix in dottedPrefixes(of: lower) where ignoredExact.contains(prefix) {
+            return true
+        }
+        return false
+    }
+
+    /// 点分前缀（含自身，从长到短），如 a.b.c → [a.b.c, a.b]
+    static func dottedPrefixes(of value: String) -> [String] {
+        let parts = value.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count >= 2 else { return [value] }
+        return (2...parts.count).reversed().map { parts.prefix($0).joined(separator: ".") }
     }
 
     private static func requiresAdmin(_ url: URL) -> Bool {
@@ -292,14 +320,14 @@ enum OrphanScanner {
 
     // MARK: - 路径解析
 
-    private struct ParsedKey {
+    struct ParsedKey {
         let raw: String
         let key: String
         let teamID: String?
         let grouped: Bool
     }
 
-    private static func parseKey(_ name: String) -> ParsedKey {
+    static func parseKey(_ name: String) -> ParsedKey {
         var key = name
         for suffix in [".plist", ".savedState", ".bom", ".pkg"] where key.hasSuffix(suffix) {
             key = String(key.dropLast(suffix.count))
@@ -348,15 +376,101 @@ enum OrphanScanner {
         return (plist["ProgramArguments"] as? [String])?.first
     }
 
-    // MARK: - 已安装应用索引
+    // MARK: - 已安装/存活组件索引
 
-    private struct InstalledIndex {
+    private static var launchdDirectories: [URL] {
+        let home = NSHomeDirectory()
+        return [
+            URL(fileURLWithPath: home + "/Library/LaunchAgents"),
+            URL(fileURLWithPath: "/Library/LaunchAgents"),
+            URL(fileURLWithPath: "/Library/LaunchDaemons")
+        ]
+    }
+
+    /// 仍存活的 LaunchAgent/Daemon 所指向的组件
+    struct LaunchdLiveService: Equatable {
+        let associatedBundleIDs: [String]
+        let label: String?
+        let appURL: URL?
+    }
+
+    /// 读取 LaunchAgents/Daemons，只返回可执行文件仍然存在的服务。
+    /// 这些服务常驻在 Application Support 等目录（如 GoogleUpdater），不在 /Applications 中。
+    static func liveLaunchdServices(in directories: [URL]? = nil) -> [LaunchdLiveService] {
+        var services: [LaunchdLiveService] = []
+        for directory in directories ?? launchdDirectories {
+            guard let files = try? FileManager.default.contentsOfDirectory(
+                at: directory, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]
+            ) else { continue }
+            for url in files where url.pathExtension == "plist" {
+                guard let data = try? Data(contentsOf: url),
+                      let plist = try? PropertyListSerialization.propertyList(
+                          from: data, format: nil
+                      ) as? [String: Any] else { continue }
+                let program = (plist["Program"] as? String)
+                    ?? (plist["ProgramArguments"] as? [String])?.first
+                guard let program, program.hasPrefix("/"),
+                      FileManager.default.fileExists(atPath: program) else { continue }
+                let associated = (plist["AssociatedBundleIdentifiers"] as? [String] ?? [])
+                    .filter { !$0.isEmpty }
+                let label = (plist["Label"] as? String).flatMap {
+                    isBundleIDLike($0) ? $0 : nil
+                }
+                services.append(LaunchdLiveService(
+                    associatedBundleIDs: associated,
+                    label: label,
+                    appURL: enclosingAppBundle(forProgram: program)
+                ))
+            }
+        }
+        return services
+    }
+
+    /// 从可执行文件路径向上找到所属 .app；找不到返回 nil
+    private static func enclosingAppBundle(forProgram program: String) -> URL? {
+        var url = URL(fileURLWithPath: program)
+        while url.path != "/" {
+            if url.pathExtension == "app" {
+                var isDir: ObjCBool = false
+                if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir),
+                   isDir.boolValue {
+                    return url
+                }
+            }
+            url = url.deletingLastPathComponent()
+        }
+        return nil
+    }
+
+    private static func bundleID(atAppURL url: URL) -> String? {
+        guard let data = try? Data(contentsOf: url.appendingPathComponent("Contents/Info.plist")),
+              let plist = try? PropertyListSerialization.propertyList(
+                  from: data, format: nil
+              ) as? [String: Any],
+              let id = plist["CFBundleIdentifier"] as? String, !id.isEmpty else { return nil }
+        return id
+    }
+
+    struct InstalledIndex {
         let ids: Set<String>
         let names: Set<String>
         let teamIDs: Set<String>
         let groupIDs: Set<String>
+        let bundleLookup: (String) -> Bool
 
-        init() {
+        /// 直接注入存活标识（测试用）
+        init(ids: Set<String>, names: Set<String> = [], teamIDs: Set<String> = [],
+             groupIDs: Set<String> = [], bundleLookup: @escaping (String) -> Bool = { _ in false }) {
+            self.ids = Set(ids.map { $0.lowercased() })
+            self.names = Set(names.map { $0.lowercased() })
+            self.teamIDs = Set(teamIDs.map { $0.lowercased() })
+            self.groupIDs = Set(groupIDs.map { $0.lowercased() })
+            self.bundleLookup = bundleLookup
+        }
+
+        init(bundleLookup: @escaping (String) -> Bool = {
+            NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) != nil
+        }) {
             var ids = Set<String>()
             var names = Set<String>()
             var teams = Set<String>()
@@ -377,6 +491,10 @@ enum OrphanScanner {
                     ?? fallbackName ?? url.deletingPathExtension().lastPathComponent
                 names.insert(name)
                 names.insert(AppIdentity.strippingTrailingDigits(name))
+                for alias in Self.baseNames(for: url) {
+                    names.insert(alias)
+                    names.insert(AppIdentity.strippingTrailingDigits(alias))
+                }
                 let signing = AppIdentity.signingInfo(for: url)
                 if let team = signing.teamID { teams.insert(team) }
                 for group in signing.groupIDs { groups.insert(group) }
@@ -389,6 +507,11 @@ enum OrphanScanner {
                 let signing = AppIdentity.signingInfo(for: app.url)
                 if let team = signing.teamID { teams.insert(team) }
                 for group in signing.groupIDs { groups.insert(group) }
+                // 本地化名称可能与数据目录名不同（如「夸克」与 ~/Library/Caches/Quark），补充基础名称别名
+                for alias in Self.baseNames(for: app.url) {
+                    names.insert(alias)
+                    names.insert(AppIdentity.strippingTrailingDigits(alias))
+                }
                 for component in AppScanner.components(of: app) {
                     ids.insert(component.id)
                     names.insert(component.name)
@@ -412,6 +535,16 @@ enum OrphanScanner {
                 if let name = running.localizedName {
                     names.insert(name)
                     names.insert(AppIdentity.strippingTrailingDigits(name))
+                }
+            }
+
+            // 后台服务/更新器（如 GoogleUpdater）不在 /Applications 里：
+            // 从仍存活的 LaunchAgents/Daemons 反推关联 bundle id 与所在 .app
+            for service in OrphanScanner.liveLaunchdServices() {
+                for id in service.associatedBundleIDs { ids.insert(id) }
+                if let label = service.label { ids.insert(label) }
+                if let appURL = service.appURL {
+                    addBundle(at: appURL)
                 }
             }
 
@@ -440,6 +573,34 @@ enum OrphanScanner {
                 normalizedGroups.insert(AppIdentity.splitTeamPrefix(lower).key.lowercased())
             }
             self.groupIDs = normalizedGroups
+            self.bundleLookup = bundleLookup
+        }
+
+        /// 从 LaunchAgents/Daemons 反推出的存活 bundle id（含关联 id 与程序所在 .app）
+        static func launchdBundleIDs(in directories: [URL]) -> Set<String> {
+            var result = Set<String>()
+            for service in OrphanScanner.liveLaunchdServices(in: directories) {
+                for id in service.associatedBundleIDs { result.insert(id.lowercased()) }
+                if let label = service.label { result.insert(label.lowercased()) }
+                if let appURL = service.appURL,
+                   let id = OrphanScanner.bundleID(atAppURL: appURL) {
+                    result.insert(id.lowercased())
+                }
+            }
+            return result
+        }
+
+        /// 应用的基础名称别名：.app 文件名与 Info.plist 中的英文显示名
+        private static func baseNames(for url: URL) -> [String] {
+            var result: Set<String> = [url.deletingPathExtension().lastPathComponent]
+            if let data = try? Data(contentsOf: url.appendingPathComponent("Contents/Info.plist")),
+               let plist = try? PropertyListSerialization.propertyList(
+                   from: data, format: nil
+               ) as? [String: Any] {
+                if let name = plist["CFBundleDisplayName"] as? String, !name.isEmpty { result.insert(name) }
+                if let name = plist["CFBundleName"] as? String, !name.isEmpty { result.insert(name) }
+            }
+            return Array(result)
         }
 
         func matches(_ parsed: ParsedKey) -> Bool {
@@ -457,6 +618,13 @@ enum OrphanScanner {
                 if groupIDs.contains(variant) { return true }
                 if groupIDs.contains(where: { $0.contains(variant) || variant.contains($0) }) {
                     return true
+                }
+                // 任意点分前缀命中存活 bundle id，或已登记到 LaunchServices，都说明归属组件仍存在；
+                // 如 com.google.GoogleUpdater.binarycookies 的 owner 是 com.google.GoogleUpdater
+                for owner in OrphanScanner.dottedPrefixes(of: variant)
+                where OrphanScanner.isBundleIDLike(owner) {
+                    if ids.contains(owner) { return true }
+                    if bundleLookup(owner) { return true }
                 }
                 for id in ids where id.count >= 5 && id.contains(".") {
                     if variant.hasPrefix(id + ".") || id.hasPrefix(variant + ".") || variant.contains(id) {

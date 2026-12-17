@@ -4,8 +4,6 @@ import AppKit
 extension Notification.Name {
     /// 重新展示首次引导
     static let showOnboarding = Notification.Name("showOnboarding")
-    /// 让设置窗口切到「排除项」页
-    static let selectExclusionTab = Notification.Name("selectExclusionTab")
 }
 
 struct RootView: View {
@@ -68,20 +66,37 @@ struct RootView: View {
                 }
                 .overlay(alignment: .bottom) {
                     if let toast = state.toast {
-                        ToastBanner(text: toast)
-                            .padding(.bottom, 24)
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                        ToastBanner(toast: toast) {
+                            let action = toast.action
+                            state.toast = nil
+                            action?()
+                        }
+                        .padding(.bottom, 24)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
                 }
-                .animation(Motion.easeInOut(0.25, reduceMotion: reduceMotion), value: state.toast)
+                .animation(Motion.easeInOut(0.25, reduceMotion: reduceMotion), value: state.toast?.id)
             }
         }
         .background(WindowDragConfigurator())
         .preferredColorScheme(.dark)
         .onAppear {
             fdStatus = FullDiskAccess.probe()
+            state.refreshTrash()
             if !prefs.onboardingDone {
                 showOnboarding = true
+            }
+        }
+        .onChange(of: state.module) { _, _ in
+            state.refreshTrash()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            state.refreshTrash()
+            // 从系统设置授权返回后立即刷新权限横幅，无需重启应用
+            let status = FullDiskAccess.probe()
+            if status != fdStatus {
+                fdStatus = status
+                if status == .granted { hideAccessBanner = false }
             }
         }
         .onDisappear {
@@ -220,29 +235,41 @@ struct RootView: View {
 }
 
 private struct ToastBanner: View {
-    let text: String
+    let toast: ToastMessage
+    let onAction: () -> Void
 
     var body: some View {
-        Text(text)
-            .font(.system(size: 12.5, weight: .medium))
-            .foregroundStyle(Theme.text)
-            .padding(.horizontal, 18)
-            .padding(.vertical, 10)
-            .background(
-                Capsule().fill(.ultraThinMaterial)
+        HStack(spacing: 10) {
+            Text(toast.text)
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(Theme.text)
+            if let actionTitle = toast.actionTitle {
+                Rectangle()
+                    .fill(Theme.stroke)
+                    .frame(width: 1, height: 14)
+                Button(actionTitle, action: onAction)
+                    .buttonStyle(.plain)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(Theme.accent)
+            }
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 10)
+        .background(
+            Capsule().fill(.ultraThinMaterial)
+        )
+        .background(
+            Capsule().fill(Color(light: 0xFFFFFF, dark: 0x141C28).opacity(0.72))
+        )
+        .overlay(
+            Capsule().strokeBorder(
+                LinearGradient(colors: [Theme.accent.opacity(0.35), Theme.stroke.opacity(0.5)],
+                               startPoint: .topLeading, endPoint: .bottomTrailing),
+                lineWidth: 1
             )
-            .background(
-                Capsule().fill(Color(light: 0xFFFFFF, dark: 0x141C28).opacity(0.72))
-            )
-            .overlay(
-                Capsule().strokeBorder(
-                    LinearGradient(colors: [Theme.accent.opacity(0.35), Theme.stroke.opacity(0.5)],
-                                   startPoint: .topLeading, endPoint: .bottomTrailing),
-                    lineWidth: 1
-                )
-            )
-            .shadow(color: .black.opacity(0.40), radius: 20, y: 10)
-            .shadow(color: Theme.accent.opacity(0.14), radius: 18, y: 0)
+        )
+        .shadow(color: .black.opacity(0.40), radius: 20, y: 10)
+        .shadow(color: Theme.accent.opacity(0.14), radius: 18, y: 0)
     }
 }
 

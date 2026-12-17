@@ -26,6 +26,19 @@ final class MailAttachmentsModel: ObservableObject {
         files.filter { selected.contains($0.id) }
     }
 
+    /// 按修改年份分组（从新到旧），便于按时间批量审阅附件
+    var yearSections: [(year: Int, files: [MailAttachment])] {
+        let calendar = Calendar.current
+        var grouped: [Int: [MailAttachment]] = [:]
+        for file in visibleFiles {
+            let year = file.modified.map { calendar.component(.year, from: $0) } ?? 0
+            grouped[year, default: []].append(file)
+        }
+        return grouped.keys.sorted(by: >).map { key in
+            (key, (grouped[key] ?? []).sorted { $0.size > $1.size })
+        }
+    }
+
     var selectedSize: Int64 {
         selectedFiles.reduce(0) { $0 + $1.size }
     }
@@ -106,7 +119,8 @@ final class MailAttachmentsModel: ObservableObject {
             title: L("清理邮件附件"),
             detail: L("移除 {0} 个附件，失败 {1} 项", [String(describing: (report.removedCount)), String(describing: (report.failures.count))]),
             freed: report.freed,
-            itemCount: report.removedCount
+            itemCount: report.removedCount,
+            restoreMap: report.trashMap.isEmpty ? nil : report.trashMap
         ))
     }
 }
@@ -114,7 +128,10 @@ final class MailAttachmentsModel: ObservableObject {
 struct MailAttachmentsView: View {
     @StateObject private var model = MailAttachmentsModel()
     @EnvironmentObject private var state: AppState
+    @ObservedObject private var prefs = Preferences.shared
     @State private var cleaning = false
+    @State private var pendingConfirm: CleanConfirmRequest?
+    @State private var fdaDenied = FullDiskAccess.probe() == .denied
 
     var body: some View {
         VStack(spacing: 0) {
@@ -124,8 +141,78 @@ struct MailAttachmentsView: View {
             footer
         }
         .task {
+            fdaDenied = FullDiskAccess.probe() == .denied
             if !model.hasScanned { await model.scan() }
         }
+        .cleanConfirm($pendingConfirm)
+    }
+
+    private func requestClean() {
+        guard !model.selectedFiles.isEmpty, !cleaning else { return }
+        let execute = { runClean() }
+        guard prefs.confirmBeforeClean else {
+            execute()
+            return
+        }
+        pendingConfirm = CleanConfirmRequest(
+            title: L("确认清理选中的邮件附件？"),
+            message: L("将清理 {0} 个附件，约 {1}。", [String(describing: (model.selectedFiles.count)), String(describing: (Format.bytes(model.selectedSize)))])
+                + (MailScanner.isMailRunning ? " " + L("「邮件」正在运行，清理后已打开的附件可能需要重新下载。") : ""),
+            confirmTitle: L("清理"),
+            action: execute
+        )
+    }
+
+    private func runClean() {
+        guard !cleaning else { return }
+        cleaning = true
+        Task {
+            await model.clean()
+            state.refreshDisk()
+            state.refreshTrash()
+            if let report = model.report {
+                state.showToast(report.freedSummary, offerEmptyTrash: report.trashedBytes > 0)
+            }
+            cleaning = false
+        }
+    }
+
+    private var mailRunningBanner: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "envelope.badge")
+                .font(.system(size: 12))
+                .foregroundStyle(Theme.warn)
+            Text(L("「邮件」正在运行，附件可能仍在使用；建议退出邮件后再清理。"))
+                .font(.system(size: 11))
+                .foregroundStyle(Theme.textDim)
+            Spacer()
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.warn.opacity(0.10)))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.warn.opacity(0.25), lineWidth: 1))
+        .padding(.horizontal, 22)
+        .padding(.bottom, 8)
+    }
+
+    private var fdaBanner: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "lock.shield.fill")
+                .font(.system(size: 12))
+                .foregroundStyle(Theme.warn)
+            Text(L("未获得完全磁盘访问权限，邮件附件可能无法被完整扫描"))
+                .font(.system(size: 11))
+                .foregroundStyle(Theme.textDim)
+            Spacer()
+            Button(L("去授权")) { FullDiskAccess.openSettings() }
+                .buttonStyle(GhostButtonStyle(compact: true))
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.warn.opacity(0.10)))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.warn.opacity(0.25), lineWidth: 1))
+        .padding(.horizontal, 22)
+        .padding(.bottom, 8)
     }
 
     private var header: some View {
@@ -163,16 +250,54 @@ struct MailAttachmentsView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if model.hasScanned && model.files.isEmpty {
-            EmptyHint(symbol: "envelope.open",
-                      title: L("没有邮件附件缓存"),
-                      detail: L("可能还没有下载过附件，或者系统开启了邮件优化存储"))
+            if fdaDenied {
+                EmptyHint(symbol: "lock.shield",
+                          title: L("无法读取邮件附件"),
+                          detail: L("请在系统设置中为 CleanOurMac 开启完全磁盘访问权限后重新扫描"))
+            } else {
+                EmptyHint(symbol: "envelope.open",
+                          title: L("没有邮件附件缓存"),
+                          detail: L("可能还没有下载过附件，或者系统开启了邮件优化存储"))
+            }
         } else {
             VStack(spacing: 0) {
+                if fdaDenied {
+                    fdaBanner
+                        .padding(.top, 8)
+                }
+                if MailScanner.isMailRunning {
+                    mailRunningBanner
+                        .padding(.top, 8)
+                }
                 summary
                 ScrollView {
                     LazyVStack(spacing: 4) {
-                        ForEach(model.visibleFiles) { file in
-                            row(file)
+                        if model.filter == nil {
+                            ForEach(model.yearSections, id: \.year) { section in
+                                HStack(spacing: 6) {
+                                    Text(section.year == 0
+                                         ? L("未知日期")
+                                         : L("{0} 年", [String(describing: (section.year))]))
+                                        .font(.system(size: 10.5, weight: .semibold))
+                                        .foregroundStyle(Theme.textDim)
+                                    Text(L("{0} 项 · {1}", [
+                                        String(describing: (section.files.count)),
+                                        String(describing: (Format.bytes(section.files.reduce(0) { $0 + $1.size })))
+                                    ]))
+                                        .font(.system(size: 9.5))
+                                        .foregroundStyle(Theme.textFaint)
+                                    Spacer()
+                                }
+                                .padding(.horizontal, 4)
+                                .padding(.top, 6)
+                                ForEach(section.files) { file in
+                                    row(file)
+                                }
+                            }
+                        } else {
+                            ForEach(model.visibleFiles) { file in
+                                row(file)
+                            }
                         }
                     }
                     .padding(.horizontal, 20)
@@ -286,6 +411,10 @@ struct MailAttachmentsView: View {
             RoundedRectangle(cornerRadius: 9, style: .continuous)
                 .fill(model.isSelected(file) ? Theme.surface(0.045) : .clear)
         )
+        .contextMenu {
+            Button(L("快速查看")) { QuickLookCoordinator.shared.show(file.url) }
+            Button(L("在访达中显示")) { state.reveal(file.url) }
+        }
     }
 
     private var footer: some View {
@@ -305,15 +434,7 @@ struct MailAttachmentsView: View {
                     .buttonStyle(GhostButtonStyle(compact: true))
             }
             Button {
-                cleaning = true
-                Task {
-                    await model.clean()
-                    state.refreshDisk()
-                    if let report = model.report {
-                        state.showToast(report.freedSummary)
-                    }
-                    cleaning = false
-                }
+                requestClean()
             } label: {
                 Label(cleaning ? L("正在移除…") : L("移除所选附件"), systemImage: "trash")
             }

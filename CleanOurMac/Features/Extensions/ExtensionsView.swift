@@ -30,12 +30,21 @@ final class ExtensionsModel: ObservableObject {
 
     func load() async {
         loading = true
-        items = await ExtensionScanner.scan()
+        let outcome = await ExtensionScanner.scan()
+        items = outcome.items
+        errorText = outcome.error
         loading = false
     }
 
     func setEnabled(_ item: HostExtension, enabled: Bool) async {
         guard !busy.contains(item.id) else { return }
+        if Preferences.shared.previewOnly {
+            if let index = items.firstIndex(where: { $0.id == item.id }) {
+                items[index].enabled = item.enabled
+            }
+            errorText = L("试运行：不会实际更改扩展状态")
+            return
+        }
         busy.insert(item.id)
         let previous = item.enabled
 
@@ -242,6 +251,13 @@ struct ExtensionsView: View {
                     .foregroundStyle(Theme.textFaint)
                     .lineLimit(1)
                     .truncationMode(.middle)
+                if let point = item.extensionPoint, !point.isEmpty {
+                    Text(L("扩展点：{0}", [String(describing: (point))]))
+                        .font(.system(size: 9))
+                        .foregroundStyle(Theme.textFaint.opacity(0.85))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
             }
 
             Spacer(minLength: 8)

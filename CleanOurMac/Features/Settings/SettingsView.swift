@@ -29,9 +29,6 @@ struct SettingsView: View {
         .frame(width: 600, height: 470)
         .background(Theme.background)
         .preferredColorScheme(.dark)
-        .onReceive(NotificationCenter.default.publisher(for: .selectExclusionTab)) { _ in
-            tab = 3
-        }
     }
 }
 
@@ -54,6 +51,18 @@ private struct GeneralSettingsView: View {
 
             Section(L("菜单栏")) {
                 Toggle(L("在菜单栏显示 CPU、内存与网络"), isOn: $prefs.menuBarShowsMetrics)
+                if prefs.menuBarShowsMetrics {
+                    Toggle(L("显示 CPU"), isOn: $prefs.menuBarShowsCPU)
+                    Toggle(L("显示内存"), isOn: $prefs.menuBarShowsMemory)
+                    Toggle(L("显示网络速度"), isOn: $prefs.menuBarShowsNetwork)
+                }
+            }
+
+            Section(L("应用更新")) {
+                Toggle(L("在 App Store 中自动点击更新（需要辅助功能权限）"), isOn: $prefs.appStoreAutoUpdate)
+                Text(L("开启后会尝试通过辅助功能自动点击 App Store 的「更新」按钮；关闭时只打开 App Store 更新页，由你手动确认。"))
+                    .font(.system(size: 11))
+                    .foregroundStyle(Theme.textFaint)
             }
 
             Section(L("启动")) {
@@ -287,111 +296,186 @@ private struct ExclusionSettingsView: View {
     @State private var excludedRules: Set<String> = Set(ExclusionStore.shared.allRuleIDs)
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(L("排除的文件夹"))
-                        .font(.display(13, weight: .semibold))
-                    Text(L("这些位置不会被任何模块扫描或删除"))
-                        .font(.system(size: 11))
-                        .foregroundStyle(Theme.textFaint)
-                }
-                Spacer()
-                Button {
-                    addFolder()
-                } label: {
-                    Label(L("添加文件夹"), systemImage: "plus")
-                }
-                .buttonStyle(GhostButtonStyle(compact: true))
-            }
-            .padding(16)
-
-            Divider().overlay(Theme.stroke)
-
-            if paths.isEmpty {
-                EmptyHint(symbol: "eye.slash", title: L("还没有排除项"), detail: L("把不想被清理的目录加进来，扫描时会自动跳过"))
-                    .frame(height: 140)
-            } else {
-                ScrollView {
-                    VStack(spacing: 1) {
-                        ForEach(paths, id: \.self) { path in
-                            HStack(spacing: 8) {
-                                Image(systemName: "folder")
-                                    .foregroundStyle(Theme.textFaint)
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text((path as NSString).lastPathComponent)
-                                        .font(.system(size: 12, weight: .medium))
-                                    Text(path)
-                                        .font(.system(size: 10))
-                                        .foregroundStyle(Theme.textFaint)
-                                        .lineLimit(1)
-                                        .truncationMode(.middle)
-                                }
-                                Spacer()
-                                Button {
-                                    ExclusionStore.shared.remove(path: path)
-                                    paths = ExclusionStore.shared.allPaths
-                                } label: {
-                                    Image(systemName: "minus.circle")
-                                }
-                                .buttonStyle(.plain)
-                                .foregroundStyle(Theme.textFaint)
-                                .accessibilityLabel(Text(L("移除排除项 {0}", [String(describing: (path))])))
-                                .help(L("移除排除项"))
-                            }
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 7)
-                        }
+        Form {
+            Section {
+                if paths.isEmpty {
+                    emptyFolderRow
+                } else {
+                    ForEach(paths, id: \.self) { path in
+                        folderRow(path)
                     }
-                    .padding(.vertical, 4)
                 }
-                .frame(maxHeight: 190)
+            } header: {
+                HStack {
+                    Text(L("排除的文件夹"))
+                    Spacer()
+                    Button {
+                        addFolder()
+                    } label: {
+                        Label(L("添加文件夹"), systemImage: "plus")
+                    }
+                    .buttonStyle(GhostButtonStyle(compact: true))
+                }
+            } footer: {
+                Text(L("这些位置不会被任何模块扫描或删除"))
             }
 
-            Divider().overlay(Theme.stroke)
+            Section {
+                ForEach(rules) { rule in
+                    ruleRow(rule)
+                }
+            } header: {
+                HStack {
+                    Text(L("扫描规则"))
+                    Spacer()
+                    if !excludedRules.isEmpty {
+                        Button(L("恢复默认")) {
+                            resetRules()
+                        }
+                        .buttonStyle(GhostButtonStyle(compact: true))
+                        .help(L("重新启用所有扫描规则"))
+                    }
+                }
+            } footer: {
+                Text(L("关闭开关后，对应规则将不再参与扫描与清理。例如你希望保留系统级缓存，可以在这里关掉对应规则。"))
+            }
+        }
+        .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
+        .background(Theme.background)
+    }
 
-            VStack(alignment: .leading, spacing: 4) {
-                Text(L("不参与扫描的规则"))
-                    .font(.display(13, weight: .semibold))
-                Text(L("例如你希望保留系统级缓存，可以在这里关掉对应规则"))
+    // MARK: - 文件夹行
+
+    private var emptyFolderRow: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "folder.badge.plus")
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(Theme.accent)
+                .frame(width: 30, height: 30)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Theme.accent.opacity(0.14))
+                )
+            VStack(alignment: .leading, spacing: 2) {
+                Text(L("还没有排除项"))
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(Theme.text)
+                Text(L("把不想被清理的目录加进来，扫描时会自动跳过"))
                     .font(.system(size: 11))
                     .foregroundStyle(Theme.textFaint)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(16)
+            Spacer(minLength: 0)
+        }
+    }
 
-            ScrollView {
-                VStack(spacing: 1) {
-                    ForEach(rules) { rule in
-                        Toggle(isOn: Binding(
-                            get: { excludedRules.contains(rule.id) },
-                            set: { value in
-                                if value {
-                                    ExclusionStore.shared.addRule(rule.id)
-                                    excludedRules.insert(rule.id)
-                                } else {
-                                    ExclusionStore.shared.removeRule(rule.id)
-                                    excludedRules.remove(rule.id)
-                                }
-                            }
-                        )) {
-                            HStack(spacing: 6) {
-                                Text(L(rule.name))
-                                    .font(.system(size: 12))
-                                Tag(text: rule.risk == .safe ? L("安全") : L("需确认"),
-                                    color: rule.risk == .safe ? Theme.accent : Theme.warn)
-                            }
-                        }
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 4)
+    private func folderRow(_ path: String) -> some View {
+        let url = URL(fileURLWithPath: path)
+        let exists = FileManager.default.fileExists(atPath: path)
+        let displayPath = path.hasPrefix(NSHomeDirectory())
+            ? "~" + path.dropFirst(NSHomeDirectory().count)
+            : path
+        return HStack(spacing: 10) {
+            Image(systemName: "folder.fill")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(exists ? Theme.accent : Theme.textFaint)
+                .frame(width: 30, height: 30)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill((exists ? Theme.accent : Theme.textFaint).opacity(0.14))
+                )
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(url.lastPathComponent)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(Theme.text)
+                        .lineLimit(1)
+                    if !exists {
+                        Tag(text: L("文件夹不存在"), color: Theme.warn)
                     }
                 }
-                .padding(.vertical, 4)
+                Text(displayPath)
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .foregroundStyle(Theme.textFaint)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(path)
             }
+            Spacer(minLength: 8)
+            if exists {
+                Button {
+                    NSWorkspace.shared.activateFileViewerSelecting([url])
+                } label: {
+                    Image(systemName: "arrow.right.circle")
+                        .font(.system(size: 13))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Theme.textDim)
+                .accessibilityLabel(Text(L("在访达中显示")))
+                .help(L("在访达中显示"))
+            }
+            Button {
+                ExclusionStore.shared.remove(path: path)
+                paths = ExclusionStore.shared.allPaths
+            } label: {
+                Image(systemName: "minus.circle")
+                    .font(.system(size: 13))
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(Theme.textFaint)
+            .accessibilityLabel(Text(L("移除排除项 {0}", [String(describing: (path))])))
+            .help(L("移除排除项"))
         }
-        .background(Theme.background)
+    }
+
+    // MARK: - 规则行
+
+    private func ruleRow(_ rule: ScanRule) -> some View {
+        let enabled = !excludedRules.contains(rule.id)
+        return HStack(spacing: 10) {
+            IconBadge(symbol: rule.icon,
+                      gradient: rule.risk == .caution ? Theme.warmGradient : Theme.groupGradient(rule.group),
+                      size: 28)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(L(rule.name))
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(Theme.text)
+                        .lineLimit(1)
+                    Tag(text: rule.risk == .safe ? L("安全") : L("需确认"),
+                        color: rule.risk == .safe ? Theme.accent : Theme.warn)
+                }
+                Text(L(rule.subtitle))
+                    .font(.system(size: 11))
+                    .foregroundStyle(Theme.textFaint)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            Toggle("", isOn: Binding(
+                get: { !excludedRules.contains(rule.id) },
+                set: { value in
+                    if value {
+                        ExclusionStore.shared.removeRule(rule.id)
+                        excludedRules.remove(rule.id)
+                    } else {
+                        ExclusionStore.shared.addRule(rule.id)
+                        excludedRules.insert(rule.id)
+                    }
+                }
+            ))
+            .labelsHidden()
+            .toggleStyle(.switch)
+            .controlSize(.small)
+            .accessibilityLabel(Text(L(rule.name)))
+        }
+        .opacity(enabled ? 1 : 0.6)
+    }
+
+    private func resetRules() {
+        for id in excludedRules {
+            ExclusionStore.shared.removeRule(id)
+        }
+        excludedRules.removeAll()
     }
 
     private func addFolder() {
@@ -444,12 +528,6 @@ private struct AboutSettingsView: View {
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 380)
 
-            Text(L("更新功能基于 Sparkle（MIT License）；本项目以 GPL-3.0-or-later 许可开源。"))
-                .font(.system(size: 10.5))
-                .foregroundStyle(Theme.textFaint)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 380)
-
             Link(L("GitHub 仓库"), destination: URL(string: "https://github.com/lihuan215/CleanOurMac")!)
                 .font(.system(size: 10.5))
 
@@ -459,11 +537,6 @@ private struct AboutSettingsView: View {
                     DockVisibility.showDockIcon()
                     openWindow(id: "main")
                     NotificationCenter.default.post(name: .showOnboarding, object: nil)
-                }
-                .buttonStyle(GhostButtonStyle(compact: true))
-
-                Button(L("查看排除项")) {
-                    NotificationCenter.default.post(name: .selectExclusionTab, object: nil)
                 }
                 .buttonStyle(GhostButtonStyle(compact: true))
 

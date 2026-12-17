@@ -405,10 +405,56 @@ struct Tag: View {
         Text(text)
             .font(.system(size: 10.5, weight: .bold, design: .rounded))
             .foregroundStyle(color)
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
             .padding(.horizontal, 7)
             .padding(.vertical, 3)
             .background(Capsule().fill(color.opacity(0.16)))
             .overlay(Capsule().strokeBorder(color.opacity(0.28), lineWidth: 0.8))
+    }
+}
+
+/// 流式标签布局：一行放不下时自动换行，避免标签内部折行或溢出
+struct FlowLayout: Layout {
+    var spacing: CGFloat = 6
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        var totalWidth: CGFloat = 0
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > 0, x + size.width > maxWidth {
+                x = 0
+                y += rowHeight + spacing
+                rowHeight = 0
+            }
+            x += size.width + spacing
+            totalWidth = max(totalWidth, x - spacing)
+            rowHeight = max(rowHeight, size.height)
+        }
+        let height = subviews.isEmpty ? 0 : y + rowHeight
+        return CGSize(width: maxWidth.isFinite ? maxWidth : totalWidth, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let maxWidth = bounds.width
+        var x = bounds.minX
+        var y = bounds.minY
+        var rowHeight: CGFloat = 0
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > bounds.minX, x + size.width > bounds.minX + maxWidth {
+                x = bounds.minX
+                y += rowHeight + spacing
+                rowHeight = 0
+            }
+            subview.place(at: CGPoint(x: x, y: y), anchor: .topLeading, proposal: ProposedViewSize(size))
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+        }
     }
 }
 
@@ -860,6 +906,31 @@ struct ScanOrb: View {
             withAnimation(.linear(duration: 2.4).repeatForever(autoreverses: false)) {
                 spinning = true
             }
+        }
+    }
+}
+
+// MARK: - 清理前确认
+
+/// 统一的清理前确认请求：标题、说明与确认后执行的动作
+struct CleanConfirmRequest: Identifiable {
+    let id = UUID()
+    let title: String
+    let message: String
+    var confirmTitle: String = L("清理")
+    let action: () -> Void
+}
+
+extension View {
+    /// 按 `Preferences.confirmBeforeClean` 统一弹出清理前确认
+    func cleanConfirm(_ request: Binding<CleanConfirmRequest?>) -> some View {
+        alert(item: request) { req in
+            Alert(
+                title: Text(req.title),
+                message: Text(req.message),
+                primaryButton: .destructive(Text(req.confirmTitle)) { req.action() },
+                secondaryButton: .cancel(Text(L("取消")))
+            )
         }
     }
 }

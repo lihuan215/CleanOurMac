@@ -27,17 +27,17 @@ CleanOurMac is a native macOS 14+ utility written in SwiftUI (Universal: Apple S
 
 ## Screenshots
 
-| Dashboard | Smart Care |
+| Overview | Smart Scan |
 | --- | --- |
-| ![Dashboard](docs/images/dashboard.jpg) | ![Smart Care](docs/images/smart-care.jpg) |
+| ![Overview](docs/images/dashboard.jpg) | ![Smart Scan](docs/images/smart-care.jpg) |
 
-| Cleanup | Privacy |
+| System Junk | Privacy Cleanup |
 | --- | --- |
-| ![Cleanup](docs/images/cleanup.jpg) | ![Privacy](docs/images/privacy.jpg) |
+| ![System Junk](docs/images/cleanup.jpg) | ![Privacy Cleanup](docs/images/privacy.jpg) |
 
-| Space Lens |
+| Disk Analysis |
 | --- |
-| ![Space Lens](docs/images/space-lens.jpg) |
+| ![Disk Analysis](docs/images/space-lens.jpg) |
 
 ---
 
@@ -45,25 +45,25 @@ CleanOurMac is a native macOS 14+ utility written in SwiftUI (Universal: Apple S
 
 ### Cleanup & Organization
 
-- **Smart Care**: one-pass check of system junk, privacy traces, large files and duplicates, with one-click cleanup of safe items
-- **Rule-based cleanup**: 18 built-in rules covering caches, logs, saved application state, sandbox caches, Trash, Xcode/developer caches, package manager caches (npm / yarn / pnpm / Homebrew / pip / Go / Cargo / Gradle), browser caches, mail attachments, iOS backups and old files in Downloads (see [RULES.md](RULES.md))
-- **Large files**: scans Desktop, Downloads, Documents and media folders, sorted by size and category (thresholds 100 MB / 500 MB / 1 GB)
-- **Duplicate files**: size grouping → head/tail 4 KB pre-hash → full SHA-256, keeping the original file in each group
-- **Similar images**: Vision feature-print clustering, recommending the sharpest image per group (up to 600 images)
-- **Privacy**: Safari / Chrome / Edge / Brave / Firefox history, cookies and caches; recent items; clipboard. Running browsers are skipped by default with a warning
-- **Mail attachments**: cleans downloaded mail attachment caches without touching message content
-- **Space Lens**: treemap disk usage visualization with drill-down and move-to-Trash
+- **Smart Scan**: one-pass check of system junk, privacy traces, large files and duplicates, with one-click cleanup of safe items
+- **System Junk**: 14 built-in rules covering caches, logs, saved application state, sandbox caches, Trash, Xcode/developer caches, package manager caches (npm / pnpm / Cargo / Gradle), iOS backups and old files in Downloads (browser caches are covered by user caches and mail attachments have their own module; see [RULES.md](RULES.md))
+- **Large Files**: scans Desktop, Downloads, Documents and media folders, sorted by size and category (thresholds 100 MB / 500 MB / 1 GB)
+- **Duplicate Files**: size grouping → head/tail 4 KB pre-hash → full SHA-256, keeping the original file in each group
+- **Similar Images**: Vision feature-print clustering, recommending the sharpest image per group (up to 600 images)
+- **Privacy Cleanup**: Safari / Chrome / Edge / Brave / Firefox history and cookies; recent items; clipboard (browser caches are covered by the System Junk "User Caches" rule). Running browsers are skipped by default with a warning
+- **Mail Attachments**: cleans downloaded mail attachment caches without touching message content
+- **Disk Analysis**: treemap disk usage visualization with drill-down and move-to-Trash
 
 ### App & System Management
 
-- **App uninstaller**: removes the app bundle, leftovers, startup items; shared containers used by other apps are detected and unchecked by default
+- **App Uninstaller**: removes the app bundle, leftovers, startup items; shared containers used by other apps are detected and unchecked by default
 - **Orphaned leftovers scan**: matches by bundle id, signing Team, containers/scripts; "inferred by name" items carry a warning and require confirmation
-- **App updates**: checks App Store (iTunes Lookup) and Sparkle-fed apps; can trigger App Store updates in the background and track progress
-- **Login items**: manage login apps, LaunchAgents and LaunchDaemons (enable/disable/remove)
+- **App Updates**: checks App Store (iTunes Lookup) and Sparkle-fed apps; can trigger App Store updates in the background and track progress
+- **Login Items**: manage login apps, LaunchAgents and LaunchDaemons (enable/disable/remove)
 - **Extensions**: manage Finder, Safari, Quick Look and Spotlight extensions via `pluginkit`
 - **Maintenance**: flush DNS cache, rebuild Launch Services, thin local Time Machine snapshots, rebuild Spotlight index, run periodic scripts, verify the startup disk
-- **System status**: live CPU, memory, compressed memory / swap, network, disk, battery and load average
-- **Activity**: keeps up to 300 cleanup/uninstall/maintenance records; uninstall records can restore Trashed items to their original paths
+- **System Status**: live CPU, memory, compressed memory / swap, network, disk, battery and load average
+- **Activity Log**: keeps up to 300 cleanup/uninstall/maintenance records; uninstall records can restore Trashed items to their original paths
 
 ### Experience & Safety
 
@@ -100,9 +100,10 @@ Details on deletion boundaries and uninstall flow: [SAFETY.md](SAFETY.md) and [A
 | Permission | Purpose | Required? |
 | --- | --- | --- |
 | Full Disk Access | Read/clean mail attachments, Safari data, sandbox containers of other apps | Optional; protected locations are skipped otherwise |
-| Administrator authorization (per action) | Clean `/Library` caches/leftovers and remove system-level services | Prompted as needed |
+| Administrator authorization (per action) | Clean `/Library` caches/leftovers, remove system-level services and saved Wi-Fi networks | Prompted as needed |
 | Automation (System Events) | Read/manage login apps | Optional |
-| Accessibility | Click "Update" on the App Store updates page | Optional, only for the App Updates module |
+| Accessibility | Click "Update" on the App Store updates page | Optional, off by default; enable in Settings |
+| Photos library | Scan the Photos library for similar photos; deletion requires system confirmation and goes to Recently Deleted | Optional, only for Photos library similar-photo scanning |
 
 ---
 

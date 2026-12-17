@@ -1,13 +1,26 @@
 import SwiftUI
+import IOKit
 import IOKit.ps
 import Darwin
+
+/// 进程级资源占用采样
+struct ProcessSample: Identifiable {
+    let pid: Int32
+    let cpu: Double
+    let memory: Int64
+    let name: String
+
+    var id: Int32 { pid }
+}
 
 // MARK: - 系统采样
 
 final class SystemSampler {
     private var previousCPU: [(busy: UInt32, total: UInt32)] = []
-    private var previousNet: (down: Int64, up: Int64) = (0, 0)
+    /// 按网卡分别记录 32 位收发计数，用无符号差值正确处理 4GB 回绕
+    private var previousNet: [String: (rx: UInt32, tx: UInt32)] = [:]
     private var previousNetTime = Date()
+    private var netPrimed = false
 
     func cpuUsage() -> Double {
         var cpuInfo: processor_info_array_t?
@@ -103,25 +116,96 @@ final class SystemSampler {
         guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return (0, 0) }
         defer { freeifaddrs(ifaddr) }
 
-        var down: Int64 = 0
-        var up: Int64 = 0
+        var current: [String: (rx: UInt32, tx: UInt32)] = [:]
         var pointer: UnsafeMutablePointer<ifaddrs>? = first
-        while let current = pointer {
-            let ifa = current.pointee
-            if let addr = ifa.ifa_addr, addr.pointee.sa_family == UInt8(AF_LINK), let data = ifa.ifa_data {
-                let stats = data.assumingMemoryBound(to: if_data.self).pointee
-                down += Int64(stats.ifi_ibytes)
-                up += Int64(stats.ifi_obytes)
+        while let entry = pointer {
+            let ifa = entry.pointee
+            if let namePtr = ifa.ifa_name {
+                let name = String(cString: namePtr)
+                if !shouldSkipInterface(name),
+                   let addr = ifa.ifa_addr,
+                   addr.pointee.sa_family == UInt8(AF_LINK),
+                   let data = ifa.ifa_data {
+                    let stats = data.assumingMemoryBound(to: if_data.self).pointee
+                    current[name] = (stats.ifi_ibytes, stats.ifi_obytes)
+                }
             }
             pointer = ifa.ifa_next
         }
 
         let elapsed = max(0.2, now.timeIntervalSince(previousNetTime))
-        let deltaDown = max(0, down - previousNet.down)
-        let deltaUp = max(0, up - previousNet.up)
-        previousNet = (down, up)
+        var deltaDown: UInt64 = 0
+        var deltaUp: UInt64 = 0
+        if netPrimed {
+            for (name, nowStats) in current {
+                guard let prev = previousNet[name] else { continue }
+                // 32 位计数器回绕时无符号差值仍然正确
+                deltaDown += UInt64(nowStats.rx &- prev.rx)
+                deltaUp += UInt64(nowStats.tx &- prev.tx)
+            }
+        }
+        previousNet = current
         previousNetTime = now
+        netPrimed = true
         return (Double(deltaDown) / elapsed, Double(deltaUp) / elapsed)
+    }
+
+    /// 跳过回环、隧道、AirDrop 等虚拟网卡，避免把内部流量计入实时网速
+    private func shouldSkipInterface(_ name: String) -> Bool {
+        let skipPrefixes = ["lo", "utun", "awdl", "llw", "bridge", "ap", "gif", "stf", "anpi"]
+        return skipPrefixes.contains { name.hasPrefix($0) }
+    }
+
+    /// 内存压力等级：1 正常、2 偏高、4 紧张（无法读取时返回 0）
+    func memoryPressureLevel() -> Int {
+        var level: Int32 = 0
+        var size = MemoryLayout<Int32>.size
+        guard sysctlbyname("kern.memorystatus_vm_pressure_level", &level, &size, nil, 0) == 0 else { return 0 }
+        return Int(level)
+    }
+
+    /// 读取电池健康度（当前最大容量 / 设计容量）与循环次数
+    func batteryHealth() -> (health: Double, cycles: Int)? {
+        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"))
+        guard service != 0 else { return nil }
+        defer { IOObjectRelease(service) }
+        func property(_ key: String) -> Any? {
+            IORegistryEntryCreateCFProperty(service, key as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue()
+        }
+        let current = (property("AppleRawMaxCapacity") as? Int)
+            ?? (property("NominalChargeCapacity") as? Int)
+            ?? (property("MaxCapacity") as? Int)
+        let design = property("DesignCapacity") as? Int
+        let cycles = property("CycleCount") as? Int ?? 0
+        guard let current, let design, design > 0 else { return nil }
+        return (min(1, Double(current) / Double(design)), cycles)
+    }
+
+    /// 通过 ps 采样 CPU 占用最高的进程（只读；每几秒执行一次）
+    static func sampleTopProcesses(limit: Int = 5) async -> [ProcessSample] {
+        let result = await Shell.run("/bin/ps", ["-axo", "pid=,pcpu=,rss=,comm="], timeout: 5)
+        guard result.ok else { return [] }
+        var samples: [ProcessSample] = []
+        for line in result.output.components(separatedBy: "\n") {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            guard !trimmed.isEmpty else { continue }
+            let parts = trimmed.split(maxSplits: 3, whereSeparator: { $0 == " " || $0 == "\t" })
+            guard parts.count == 4,
+                  let pid = Int32(parts[0]),
+                  let cpu = Double(parts[1]),
+                  let rssKB = Int64(parts[2]) else { continue }
+            let path = String(parts[3])
+            let name = URL(fileURLWithPath: path).lastPathComponent
+            guard !name.isEmpty else { continue }
+            samples.append(ProcessSample(pid: pid, cpu: cpu,
+                                         memory: rssKB * 1024,
+                                         name: name))
+        }
+        samples.sort { lhs, rhs in
+            if lhs.cpu == rhs.cpu { return lhs.memory > rhs.memory }
+            return lhs.cpu > rhs.cpu
+        }
+        return Array(samples.prefix(limit))
     }
 
     func battery() -> (level: Double, charging: Bool, onAC: Bool)? {
@@ -160,8 +244,11 @@ struct SystemMetrics {
     var downSpeed: Double = 0
     var upSpeed: Double = 0
     var batteryLevel: Double?
+    var batteryHealth: Double?
+    var batteryCycles: Int?
     var charging = false
     var onAC = false
+    var memoryPressureLevel: Int = 0
     var load: (Double, Double, Double) = (0, 0, 0)
     var disk: DiskInfo = .current()
     var uptime: TimeInterval = 0
@@ -170,23 +257,63 @@ struct SystemMetrics {
     var netHistory: [Double] = []
 }
 
+/// 全局唯一的系统采样器：状态页与菜单栏共享同一份 CPU/内存/网络数据，避免重复采样与数值不一致
 @MainActor
 final class StatusModel: ObservableObject {
+    static let shared = StatusModel()
+
     @Published var metrics = SystemMetrics()
+    @Published var topProcesses: [ProcessSample] = []
     private let sampler = SystemSampler()
     private var timer: Timer?
+    private var processTask: Task<Void, Never>?
+    private var statusVisible = false
+    private var menuBarEnabled = false
 
-    func start() {
+    /// 状态页当前是否可见
+    func setStatusVisible(_ visible: Bool) {
+        statusVisible = visible
+        syncRunning()
+    }
+
+    /// 菜单栏指标是否开启
+    func setMenuBarEnabled(_ enabled: Bool) {
+        menuBarEnabled = enabled
+        syncRunning()
+    }
+
+    private func syncRunning() {
+        if statusVisible || menuBarEnabled {
+            startSampling()
+        } else {
+            stopSampling()
+        }
+    }
+
+    private func startSampling() {
         guard timer == nil else { return }
+        // 预热采样：首次 CPU/网络差值没有意义
+        _ = sampler.cpuUsage()
+        _ = sampler.networkSpeed()
         tick()
         timer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tick() }
         }
+        processTask = Task { [weak self] in
+            while !Task.isCancelled {
+                let samples = await SystemSampler.sampleTopProcesses()
+                guard !Task.isCancelled else { break }
+                self?.topProcesses = samples
+                try? await Task.sleep(nanoseconds: 4_000_000_000)
+            }
+        }
     }
 
-    func stop() {
+    private func stopSampling() {
         timer?.invalidate()
         timer = nil
+        processTask?.cancel()
+        processTask = nil
     }
 
     private func tick() {
@@ -198,6 +325,7 @@ final class StatusModel: ObservableObject {
         next.memoryTotal = memory.total
         next.compressedMemory = sampler.compressedMemory()
         next.swapUsed = sampler.swapUsed()
+        next.memoryPressureLevel = sampler.memoryPressureLevel()
         let net = sampler.networkSpeed()
         next.downSpeed = net.down
         next.upSpeed = net.up
@@ -205,6 +333,10 @@ final class StatusModel: ObservableObject {
             next.batteryLevel = battery.level
             next.charging = battery.charging
             next.onAC = battery.onAC
+        }
+        if let health = sampler.batteryHealth() {
+            next.batteryHealth = health.health
+            next.batteryCycles = health.cycles
         }
         next.load = sampler.loadAverage()
         next.disk = .current()
@@ -222,7 +354,7 @@ final class StatusModel: ObservableObject {
 // MARK: - 视图
 
 struct StatusView: View {
-    @StateObject private var model = StatusModel()
+    @ObservedObject private var model = StatusModel.shared
     @EnvironmentObject private var state: AppState
 
     var body: some View {
@@ -233,7 +365,7 @@ struct StatusView: View {
                         Text(L("系统状态"))
                             .font(.display(26, weight: .bold))
                             .foregroundStyle(Theme.text)
-                        Text(L("每秒采样一次，实时反映负载与资源占用"))
+                        Text(L("每 1.5 秒采样一次，实时反映负载与资源占用"))
                             .font(.system(size: 11.5))
                             .foregroundStyle(Theme.textFaint)
                     }
@@ -274,36 +406,102 @@ struct StatusView: View {
                                  detail: L("1 / 5 / 15 分钟平均"), symbol: "chart.bar")
                         InfoTile(title: L("电池"),
                                  value: model.metrics.batteryLevel.map { String(format: "%.0f%%", $0 * 100) } ?? L("无电池"),
-                                 detail: model.metrics.batteryLevel == nil ? L("台式机或未检测到") :
-                                    (model.metrics.charging ? L("正在充电") : (model.metrics.onAC ? L("已接通电源") : L("使用电池"))),
+                                 detail: batteryDetail(model.metrics),
                                  symbol: "battery.75")
                     }
                 }
 
                 HStack(spacing: 14) {
-                    InfoTile(title: L("可用空间"), value: Format.bytes(model.metrics.disk.free),
-                             detail: L("共 {0}", [String(describing: (Format.bytes(model.metrics.disk.total)))]), symbol: "externaldrive")
-                    InfoTile(title: L("已用空间"), value: Format.bytes(model.metrics.disk.used),
-                             detail: L("占 {0}%", [String(describing: (Int(model.metrics.disk.usedRatio * 100)))]), symbol: "chart.pie")
-                    InfoTile(title: L("压缩内存/交换"),
+                    InfoTile(title: L("内存压力"),
+                             value: pressureText(model.metrics.memoryPressureLevel),
+                             detail: L("系统当前内存压力等级"), symbol: "gauge.with.dots.needle.33percent")
+                    InfoTile(title: L("压缩内存 / 交换"),
                              value: "\(Format.bytes(model.metrics.compressedMemory)) / \(Format.bytes(model.metrics.swapUsed))",
-                             detail: L("压缩 / 交换，系统自动管理"), symbol: "arrow.left.arrow.right")
+                             detail: L("由系统自动管理"), symbol: "arrow.left.arrow.right")
+                    InfoTile(title: L("运行时长"),
+                             value: Format.uptime(model.metrics.uptime),
+                             detail: L("上次启动至今"), symbol: "clock")
                 }
+
+                processCard
             }
             .padding(24)
         }
         .onAppear {
-            if state.module == .status { model.start() }
+            if state.module == .status { model.setStatusVisible(true) }
         }
-        .onDisappear { model.stop() }
+        .onDisappear { model.setStatusVisible(false) }
         .onChange(of: state.module) { _, module in
-            // 视图常驻用于缓存，但采样计时器只在当前页运行时开启
-            if module == .status {
-                model.start()
+            // 视图常驻用于缓存，但采样只在当前页或菜单栏指标开启时运行
+            model.setStatusVisible(module == .status)
+        }
+    }
+
+    private func pressureText(_ level: Int) -> String {
+        switch level {
+        case 1: return L("正常")
+        case 2: return L("偏高")
+        case 4: return L("紧张")
+        default: return L("未知")
+        }
+    }
+
+    private func batteryDetail(_ metrics: SystemMetrics) -> String {
+        guard metrics.batteryLevel != nil else { return L("台式机或未检测到") }
+        var parts: [String] = [metrics.charging ? L("正在充电") : (metrics.onAC ? L("已接通电源") : L("使用电池"))]
+        if let health = metrics.batteryHealth {
+            parts.append(L("健康 {0}%", [String(describing: (Int((health * 100).rounded())))]))
+        }
+        if let cycles = metrics.batteryCycles {
+            parts.append(L("循环 {0} 次", [String(describing: (cycles))]))
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private var processCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(L("CPU 占用 Top 进程"))
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Theme.textDim)
+                Spacer()
+                Text(L("每 4 秒刷新"))
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(Theme.textFaint)
+            }
+            if model.topProcesses.isEmpty {
+                Text(L("暂无数据"))
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(Theme.textFaint)
             } else {
-                model.stop()
+                VStack(spacing: 1) {
+                    ForEach(model.topProcesses) { item in
+                        HStack(spacing: 10) {
+                            Text(item.name)
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(Theme.text)
+                                .lineLimit(1)
+                            Text("PID \(item.pid)")
+                                .font(.numeric(9.5))
+                                .foregroundStyle(Theme.textFaint)
+                            Spacer()
+                            Text(Format.bytes(item.memory))
+                                .font(.numeric(10))
+                                .foregroundStyle(Theme.textDim)
+                                .frame(width: 72, alignment: .trailing)
+                            Text(String(format: "%.1f%%", item.cpu))
+                                .font(.numeric(10.5, weight: .semibold))
+                                .foregroundStyle(item.cpu > 20 ? Theme.warn : Theme.accent)
+                                .frame(width: 52, alignment: .trailing)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                    }
+                }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .card(padding: 14, radius: 16)
     }
 }
 

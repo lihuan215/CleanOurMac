@@ -22,8 +22,25 @@ final class Preferences: ObservableObject {
     @Published var menuBarShowsMetrics: Bool {
         didSet {
             defaults.set(menuBarShowsMetrics, forKey: Keys.menuBarMetrics)
-            MenuBarMetrics.shared.setEnabled(menuBarShowsMetrics)
+            StatusModel.shared.setMenuBarEnabled(menuBarShowsMetrics)
         }
+    }
+
+    @Published var menuBarShowsCPU: Bool {
+        didSet { defaults.set(menuBarShowsCPU, forKey: Keys.menuBarCPU) }
+    }
+
+    @Published var menuBarShowsMemory: Bool {
+        didSet { defaults.set(menuBarShowsMemory, forKey: Keys.menuBarMemory) }
+    }
+
+    @Published var menuBarShowsNetwork: Bool {
+        didSet { defaults.set(menuBarShowsNetwork, forKey: Keys.menuBarNetwork) }
+    }
+
+    /// 是否允许通过辅助功能在 App Store 更新页自动点击「更新」（默认关闭，只打开更新页）
+    @Published var appStoreAutoUpdate: Bool {
+        didSet { defaults.set(appStoreAutoUpdate, forKey: Keys.appStoreAutoUpdate) }
     }
 
     @Published var notificationsEnabled: Bool {
@@ -58,6 +75,10 @@ final class Preferences: ObservableObject {
         static let confirm = "confirmBeforeClean"
         static let preview = "previewOnly"
         static let menuBarMetrics = "menuBarShowsMetrics"
+        static let menuBarCPU = "menuBarShowsCPU"
+        static let menuBarMemory = "menuBarShowsMemory"
+        static let menuBarNetwork = "menuBarShowsNetwork"
+        static let appStoreAutoUpdate = "appStoreAutoUpdate"
         static let notifications = "notificationsEnabled"
         static let scheduledEnabled = "scheduledEnabled"
         static let scheduledHour = "scheduledHour"
@@ -73,12 +94,18 @@ final class Preferences: ObservableObject {
         confirmBeforeClean = defaults.object(forKey: Keys.confirm) as? Bool ?? true
         previewOnly = defaults.object(forKey: Keys.preview) as? Bool ?? false
         menuBarShowsMetrics = defaults.object(forKey: Keys.menuBarMetrics) as? Bool ?? false
+        menuBarShowsCPU = defaults.object(forKey: Keys.menuBarCPU) as? Bool ?? true
+        menuBarShowsMemory = defaults.object(forKey: Keys.menuBarMemory) as? Bool ?? true
+        menuBarShowsNetwork = defaults.object(forKey: Keys.menuBarNetwork) as? Bool ?? true
+        appStoreAutoUpdate = defaults.object(forKey: Keys.appStoreAutoUpdate) as? Bool ?? false
         notificationsEnabled = defaults.object(forKey: Keys.notifications) as? Bool ?? true
         scheduledEnabled = defaults.object(forKey: Keys.scheduledEnabled) as? Bool ?? false
         scheduledHour = defaults.object(forKey: Keys.scheduledHour) as? Int ?? 10
         scheduledMinute = defaults.object(forKey: Keys.scheduledMinute) as? Int ?? 0
         onboardingDone = defaults.object(forKey: Keys.onboarding) as? Bool ?? false
         lastScheduledRun = defaults.object(forKey: Keys.lastScheduledRun) as? Date
+        // 冷启动时恢复菜单栏指标采样
+        StatusModel.shared.setMenuBarEnabled(menuBarShowsMetrics)
     }
 
     /// 应用统一使用深色皮肤

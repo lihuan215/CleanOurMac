@@ -37,13 +37,14 @@ CleanOurMac 的系统垃圾清理规则全部定义在 `CleanOurMac/Resources/Ru
 - 删除前会再次通过 `DeletionGuard` 校验；不在允许范围或被保护的路径会被拒绝并显示原因
 - 清理超时保护：单条目 6 秒、单规则 45 秒预算；连续超时会提前结束该规则并标记 `truncated`
 
-## 当前规则（18 条）
+## 当前规则（14 条）
 
-- **系统垃圾**：用户缓存（`~/Library/Caches/*`）、用户日志与诊断报告、窗口恢复状态、沙盒应用缓存、系统级缓存（`/Library/Caches/*`，需授权）、系统级日志（`/Library/Logs/*`，需授权）
+- **系统垃圾**：用户缓存（`~/Library/Caches/*`，同时覆盖浏览器缓存目录）、用户日志与诊断报告、窗口恢复状态、沙盒应用缓存、系统级缓存（`/Library/Caches/*`，需授权）、系统级日志（`/Library/Logs/*`，需授权）
 - **废纸篓**：`~/.Trash/*`
-- **开发垃圾**：Xcode 构建缓存（DerivedData 与 ModuleCache.noindex）、模拟器缓存、iOS 设备支持文件、包管理器缓存（npm/yarn/pnpm/Homebrew/pip/Go/Cargo/Gradle）、Xcode 归档包
-- **浏览器**：Safari 缓存、Chrome 缓存、Firefox 缓存
-- **应用缓存**：邮件附件缓存、iOS 设备备份、下载目录中超过 90 天的旧文件（`caution`，默认不勾选）
+- **开发垃圾**：Xcode 构建缓存（DerivedData 与 ModuleCache.noindex）、模拟器缓存、iOS 设备支持文件、包管理器缓存（npm/pnpm/Cargo/Gradle）、Xcode 归档包
+- **应用缓存**：iOS 设备备份、下载目录中超过 90 天的旧文件（`caution`，默认不勾选）
+
+> 邮件附件由独立的「邮件附件」模块管理，浏览器缓存由「用户缓存」规则覆盖，不再重复配置规则，避免重复计数与清理时互相抢占。
 
 ## 新增或修改规则清单
 

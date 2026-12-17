@@ -29,6 +29,8 @@ struct SmartCareView: View {
 
     @State private var started = false
     @State private var cleaning = false
+    @ObservedObject private var prefs = Preferences.shared
+    @State private var pendingConfirm: CleanConfirmRequest?
 
     private let specs = TileSpec.all
     private let rowHeight: CGFloat = 206
@@ -59,50 +61,68 @@ struct SmartCareView: View {
             bottomOrb
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .cleanConfirm($pendingConfirm)
     }
 
     // MARK: - 首屏引导
 
     private var landing: some View {
         VStack(spacing: 0) {
-            Spacer(minLength: 6)
+            Spacer(minLength: 0)
             ZStack {
                 Circle()
                     .fill(
                         RadialGradient(colors: [Color(hex: 0xF25CFF).opacity(0.42), .clear],
-                                       center: .center, startRadius: 8, endRadius: 150)
+                                       center: .center, startRadius: 8, endRadius: 132)
                     )
-                    .frame(width: 280, height: 280)
-                TileArtwork(symbol: "wand.and.stars", colors: TilePalette.magenta, size: 142, rotation: -8)
+                    .frame(width: 230, height: 230)
+                TileArtwork(symbol: "wand.and.stars", colors: TilePalette.magenta, size: 132, rotation: -8)
             }
             Text(L("智能扫描"))
-                .font(.display(34, weight: .bold))
+                .font(.display(32, weight: .bold))
                 .foregroundStyle(Theme.text)
-                .padding(.top, 2)
+                .padding(.top, 4)
             Text(L("一次体检，保持 Mac 清爽、快速、安全"))
                 .font(.system(size: 13.5))
                 .foregroundStyle(Theme.textDim)
                 .padding(.top, 6)
 
-            VStack(alignment: .leading, spacing: 9) {
+            VStack(spacing: 0) {
                 landingPoint(icon: "bubbles.and.sparkles.fill", title: L("扫描系统垃圾与缓存"), colors: TilePalette.green)
+                Divider().overlay(Theme.stroke.opacity(0.6)).padding(.leading, 52)
                 landingPoint(icon: "hand.raised.fill", title: L("检查隐私痕迹与浏览记录"), colors: TilePalette.orange)
+                Divider().overlay(Theme.stroke.opacity(0.6)).padding(.leading, 52)
                 landingPoint(icon: "doc.on.doc.fill", title: L("找出大文件与重复文件"), colors: TilePalette.blue)
             }
-            .padding(.top, 18)
-            Spacer(minLength: 92)
+            .padding(.vertical, 4)
+            .frame(width: 316)
+            .background(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(Theme.glassFill())
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(Theme.glassBorder(), lineWidth: 1)
+            )
+            .shadow(color: Theme.cardShadow(false), radius: 10, y: 4)
+            .padding(.top, 20)
+            Spacer(minLength: 0)
         }
+        // 为底部悬浮主按钮预留空间，让视觉重心落在可用区域中部偏上
+        .padding(.bottom, 116)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func landingPoint(icon: String, title: String, colors: [Color]) -> some View {
-        HStack(spacing: 11) {
-            TileArtwork(symbol: icon, colors: colors, size: 26, rotation: -6)
+        HStack(spacing: 12) {
+            TileArtwork(symbol: icon, colors: colors, size: 28, rotation: -6)
             Text(title)
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(Theme.text)
+            Spacer(minLength: 0)
         }
-        .frame(width: 276, alignment: .leading)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
     }
 
     // MARK: - Bento 结果板
@@ -281,7 +301,7 @@ struct SmartCareView: View {
                 } else if cleaning {
                     ActionOrb(title: L("清理中"), busy: true) {}
                 } else if model.selectedSize > 0 {
-                    ActionOrb(title: L("清理")) { runClean() }
+                    ActionOrb(title: L("清理")) { requestClean() }
                 } else {
                     ActionOrb(title: L("重扫")) { rerun() }
                 }
@@ -306,14 +326,34 @@ struct SmartCareView: View {
         started = false
     }
 
+    private func requestClean() {
+        guard model.selectedSize > 0, !cleaning else { return }
+        let execute = { runClean() }
+        guard prefs.confirmBeforeClean else {
+            execute()
+            return
+        }
+        var message = L("将清理 {0} 项，约 {1}。", [String(describing: (model.selectedCount)), String(describing: (Format.bytes(model.selectedSize)))])
+        if model.selectedContainsTrash {
+            message += " " + L("其中的废纸篓内容会被永久删除，无法恢复。")
+        }
+        pendingConfirm = CleanConfirmRequest(
+            title: L("确认清理选中的项目？"),
+            message: message,
+            confirmTitle: L("清理"),
+            action: execute
+        )
+    }
+
     private func runClean() {
         guard !cleaning else { return }
         cleaning = true
         Task {
             await model.clean()
             state.refreshDisk()
+            state.refreshTrash()
             if let report = model.report {
-                state.showToast(report.freedSummary)
+                state.showToast(report.freedSummary, offerEmptyTrash: report.trashedBytes > 0)
             }
             cleaning = false
         }

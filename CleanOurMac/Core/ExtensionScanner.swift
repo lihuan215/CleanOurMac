@@ -33,6 +33,8 @@ struct HostExtension: Identifiable {
     let version: String
     let path: String
     let date: String
+    /// NSExtensionPointIdentifier（扩展点），读取失败时为 nil
+    let extensionPoint: String?
     var enabled: Bool
     let kind: Kind
 
@@ -58,9 +60,17 @@ enum ExtensionScanner {
         let message: String
     }
 
-    static func scan() async -> [HostExtension] {
-        let result = await Shell.run("/usr/bin/pluginkit", ["-m", "-v"])
-        guard result.ok else { return [] }
+    struct ScanOutcome {
+        var items: [HostExtension] = []
+        var error: String?
+    }
+
+    static func scan() async -> ScanOutcome {
+        let result = await Shell.run("/usr/bin/pluginkit", ["-m", "-v"], timeout: 15)
+        guard result.ok else {
+            let detail = result.output.trimmingCharacters(in: .whitespacesAndNewlines)
+            return ScanOutcome(error: detail.isEmpty ? L("读取扩展失败") : detail)
+        }
 
         var items: [HostExtension] = []
         var seen: Set<String> = []
@@ -71,12 +81,13 @@ enum ExtensionScanner {
             items.append(item)
         }
 
-        return items.sorted {
+        let sorted = items.sorted {
             if $0.kind != $1.kind {
                 return KindOrder.index(of: $0.kind) < KindOrder.index(of: $1.kind)
             }
             return $0.hostName.localizedStandardCompare($1.hostName) == .orderedAscending
         }
+        return ScanOutcome(items: sorted, error: nil)
     }
 
     private enum KindOrder {
@@ -86,13 +97,16 @@ enum ExtensionScanner {
     }
 
     private static func parse(_ line: String) -> HostExtension? {
-        // 行首可能带 + / - 启用状态列（未标状态的行以空格对齐），先把状态列剥掉
+        // 行首可能是 + / - / ! / = 状态标记（未标状态的行以空格对齐），先把状态列剥掉
         let stripped = line.trimmingCharacters(in: .whitespaces)
-        let enabled = !stripped.hasPrefix("-")
+        let statusChars: Set<Character> = ["+", "-", "!", "="]
+        let enabled: Bool
         let body: String
-        if stripped.hasPrefix("-") || stripped.hasPrefix("+") {
+        if let first = stripped.first, statusChars.contains(first) {
+            enabled = !(first == "-" || first == "!")
             body = String(stripped.dropFirst())
         } else {
+            enabled = true
             body = line
         }
 
@@ -120,6 +134,8 @@ enum ExtensionScanner {
                 .trimmingCharacters(in: .whitespaces)
             version = String(identifierField[identifierField.index(after: open)..<close])
         }
+        // 系统对没有版本号的扩展会输出 (null)，归一化为空
+        if version == "null" || version == "(null)" { version = "" }
         guard identifier.contains("."), !identifier.hasPrefix("(") else { return nil }
 
         guard let path = fields.last, path.hasPrefix("/") else { return nil }
@@ -129,18 +145,42 @@ enum ExtensionScanner {
         let date = fields.count >= 3 ? fields[fields.count - 2] : ""
         let id = "\(identifier)@\(path)"
 
+        let point = extensionPointIdentifier(path: path)
         return HostExtension(
             id: id,
             identifier: identifier,
             version: version,
             path: path,
             date: date,
+            extensionPoint: point,
             enabled: enabled,
-            kind: kind(identifier: identifier, path: path)
+            kind: kind(identifier: identifier, path: path, extensionPoint: point)
         )
     }
 
-    private static func kind(identifier: String, path: String) -> HostExtension.Kind {
+    /// 读取 .appex 的 NSExtensionPointIdentifier
+    private static func extensionPointIdentifier(path: String) -> String? {
+        guard path.hasSuffix(".appex") else { return nil }
+        let infoURL = URL(fileURLWithPath: path).appendingPathComponent("Contents/Info.plist")
+        guard let data = try? Data(contentsOf: infoURL),
+              let plist = try? PropertyListSerialization.propertyList(
+                from: data, options: [], format: nil
+              ) as? [String: Any],
+              let extensionInfo = plist["NSExtension"] as? [String: Any],
+              let point = extensionInfo["NSExtensionPointIdentifier"] as? String else {
+            return nil
+        }
+        return point
+    }
+
+    private static func kind(identifier: String, path: String, extensionPoint: String?) -> HostExtension.Kind {
+        if let point = extensionPoint {
+            let lower = point.lowercased()
+            if lower.contains("findersync") || lower.contains("finder") { return .finder }
+            if lower.contains("safari") { return .safari }
+            if lower.contains("quicklook") { return .quickLook }
+            if lower.contains("spotlight") { return .spotlight }
+        }
         let haystack = (identifier + " " + path).lowercased()
         if haystack.contains("findersync") || haystack.contains("finder") { return .finder }
         if haystack.contains("safari") { return .safari }
@@ -151,7 +191,8 @@ enum ExtensionScanner {
 
     static func setEnabled(_ item: HostExtension, enabled: Bool) async -> ActionResult {
         let result = await Shell.run("/usr/bin/pluginkit",
-                                     ["-e", enabled ? "use" : "ignore", "-i", item.identifier])
+                                     ["-e", enabled ? "use" : "ignore", "-i", item.identifier],
+                                     timeout: 15)
         if result.ok {
             return ActionResult(ok: true, message: enabled ? L("已启用 {0}", [String(describing: (item.hostName))]) : L("已停用 {0}", [String(describing: (item.hostName))]))
         }

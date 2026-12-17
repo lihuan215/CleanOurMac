@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 
 @MainActor
 final class PrivacyModel: ObservableObject {
@@ -15,6 +16,11 @@ final class PrivacyModel: ObservableObject {
     @Published var hasScanned = false
     @Published var report: CleanReport?
     @Published var clipboardSummary = PrivacyScanner.clipboardSummary()
+    @Published var wifiNetworks: [String] = []
+    @Published var selectedWiFi: Set<String> = []
+    @Published var wifiLoading = false
+    @Published var wifiBusy = false
+    @Published var wifiNotice: String?
 
     var sections: [(category: PrivacyItem.Category, items: [PrivacyItem])] {
         PrivacyItem.Category.allCases.compactMap { category in
@@ -99,7 +105,8 @@ final class PrivacyModel: ObservableObject {
             title: L("清理隐私痕迹"),
             detail: L("移除 {0} 项，失败 {1} 项", [String(describing: (report.removedCount)), String(describing: (report.failures.count))]),
             freed: report.freed,
-            itemCount: report.removedCount
+            itemCount: report.removedCount,
+            restoreMap: report.trashMap.isEmpty ? nil : report.trashMap
         ))
     }
 
@@ -107,12 +114,53 @@ final class PrivacyModel: ObservableObject {
         PrivacyScanner.clearClipboard()
         clipboardSummary = PrivacyScanner.clipboardSummary()
     }
+
+    // MARK: - Wi-Fi 已保存网络
+
+    func loadWiFi() async {
+        guard !wifiLoading else { return }
+        wifiLoading = true
+        let networks = await PrivacyScanner.savedWiFiNetworks()
+        wifiNetworks = networks
+        selectedWiFi = selectedWiFi.intersection(Set(networks))
+        wifiLoading = false
+    }
+
+    func toggleWiFi(_ name: String) {
+        if selectedWiFi.contains(name) {
+            selectedWiFi.remove(name)
+        } else {
+            selectedWiFi.insert(name)
+        }
+    }
+
+    func removeSelectedWiFi() async {
+        guard !selectedWiFi.isEmpty, !wifiBusy else { return }
+        if Preferences.shared.previewOnly {
+            wifiNotice = L("试运行：不会实际移除 Wi-Fi 网络")
+            return
+        }
+        wifiBusy = true
+        let names = Array(selectedWiFi)
+        let result = await PrivacyScanner.removeWiFiNetworks(names)
+        wifiBusy = false
+        if result.ok {
+            wifiNotice = L("已移除 {0} 个 Wi-Fi 网络", [String(describing: (names.count))])
+            selectedWiFi = []
+            await loadWiFi()
+        } else {
+            wifiNotice = result.message ?? L("移除失败")
+        }
+    }
 }
 
 struct PrivacyView: View {
     @StateObject private var model = PrivacyModel()
     @EnvironmentObject private var state: AppState
+    @ObservedObject private var prefs = Preferences.shared
     @State private var cleaning = false
+    @State private var pendingConfirm: CleanConfirmRequest?
+    @State private var fdaDenied = FullDiskAccess.probe() == .denied
 
     var body: some View {
         VStack(spacing: 0) {
@@ -122,7 +170,42 @@ struct PrivacyView: View {
             footer
         }
         .task {
+            fdaDenied = FullDiskAccess.probe() == .denied
             if !model.hasScanned { await model.scan() }
+            await model.loadWiFi()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            fdaDenied = FullDiskAccess.probe() == .denied
+        }
+        .cleanConfirm($pendingConfirm)
+    }
+
+    private func requestClean() {
+        guard !model.selectedItems.isEmpty, !cleaning else { return }
+        let execute = { runClean() }
+        guard prefs.confirmBeforeClean else {
+            execute()
+            return
+        }
+        pendingConfirm = CleanConfirmRequest(
+            title: L("确认清理选中的隐私痕迹？"),
+            message: L("将清理 {0} 项，约 {1}。", [String(describing: (model.selectedItems.count)), String(describing: (Format.bytes(model.selectedSize)))]),
+            confirmTitle: L("清理"),
+            action: execute
+        )
+    }
+
+    private func runClean() {
+        guard !cleaning else { return }
+        cleaning = true
+        Task {
+            await model.clean()
+            state.refreshDisk()
+            state.refreshTrash()
+            if let report = model.report {
+                state.showToast(report.freedSummary, offerEmptyTrash: report.trashedBytes > 0)
+            }
+            cleaning = false
         }
     }
 
@@ -164,22 +247,51 @@ struct PrivacyView: View {
                     if !model.result.runningBrowsers.isEmpty {
                         runningBanner
                     }
+                    if fdaDenied {
+                        fdaBanner
+                    }
                     clipboardCard
+                    wifiCard
 
                     ForEach(model.sections, id: \.category.id) { section in
                         sectionCard(section)
                     }
 
                     if model.hasScanned && model.result.items.isEmpty {
-                        EmptyHint(symbol: "hand.raised.slash",
-                                  title: L("没有发现隐私痕迹"),
-                                  detail: L("浏览记录与最近项目都是空的"))
-                            .frame(height: 200)
+                        if fdaDenied {
+                            EmptyHint(symbol: "lock.shield",
+                                      title: L("无法读取浏览器与最近项目数据"),
+                                      detail: L("请在系统设置中为 CleanOurMac 开启完全磁盘访问权限后重新扫描"))
+                                .frame(height: 200)
+                        } else {
+                            EmptyHint(symbol: "hand.raised.slash",
+                                      title: L("没有发现隐私痕迹"),
+                                      detail: L("浏览记录与最近项目都是空的"))
+                                .frame(height: 200)
+                        }
                     }
                 }
                 .padding(22)
             }
         }
+    }
+
+    private var fdaBanner: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "lock.shield.fill")
+                .font(.system(size: 12))
+                .foregroundStyle(Theme.warn)
+            Text(L("未获得完全磁盘访问权限，Safari 历史与最近项目可能无法被扫描出来"))
+                .font(.system(size: 11))
+                .foregroundStyle(Theme.textDim)
+            Spacer()
+            Button(L("去授权")) { FullDiskAccess.openSettings() }
+                .buttonStyle(GhostButtonStyle(compact: true))
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.warn.opacity(0.10)))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.warn.opacity(0.25), lineWidth: 1))
     }
 
     private var runningBanner: some View {
@@ -211,13 +323,103 @@ struct PrivacyView: View {
             }
             Spacer()
             Button(L("清空剪贴板")) {
-                model.clearClipboard()
-                state.showToast(L("剪贴板已清空"))
+                if prefs.previewOnly {
+                    state.showToast(L("试运行：不会清空剪贴板"))
+                } else {
+                    model.clearClipboard()
+                    state.showToast(L("剪贴板已清空"))
+                }
             }
             .buttonStyle(GhostButtonStyle(compact: true))
-            .disabled(model.clipboardSummary == L("剪贴板为空"))
+            .disabled(PrivacyScanner.clipboardSize() == 0)
         }
         .card(padding: 14, radius: 14)
+    }
+
+    private var wifiCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                IconBadge(symbol: "wifi", gradient: Theme.accentGradient, size: 36)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L("已保存的 Wi-Fi 网络"))
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(Theme.text)
+                    Text(model.wifiLoading
+                         ? L("正在读取…")
+                         : (model.wifiNetworks.isEmpty
+                            ? L("没有找到已保存的 Wi-Fi 网络")
+                            : L("共 {0} 个；移除后再次连接需要重新输入密码", [String(describing: (model.wifiNetworks.count))])))
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(Theme.textFaint)
+                }
+                Spacer()
+                Button(L("刷新")) { Task { await model.loadWiFi() } }
+                    .buttonStyle(GhostButtonStyle(compact: true))
+                    .disabled(model.wifiLoading)
+            }
+
+            if !model.wifiNetworks.isEmpty {
+                VStack(spacing: 1) {
+                    ForEach(model.wifiNetworks, id: \.self) { name in
+                        HStack(spacing: 9) {
+                            Button {
+                                model.toggleWiFi(name)
+                            } label: {
+                                Image(systemName: model.selectedWiFi.contains(name) ? "checkmark.circle.fill" : "circle")
+                                    .font(.system(size: 12.5))
+                                    .foregroundStyle(model.selectedWiFi.contains(name) ? Theme.accent : Theme.textFaint)
+                            }
+                            .buttonStyle(.plain)
+                            Text(name)
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(Theme.text)
+                                .lineLimit(1)
+                            Spacer()
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                    }
+                }
+                .padding(.vertical, 4)
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.card))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.stroke, lineWidth: 1))
+            }
+
+            HStack(spacing: 10) {
+                if let notice = model.wifiNotice {
+                    Text(notice)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(Theme.textDim)
+                        .lineLimit(2)
+                }
+                Spacer()
+                Button {
+                    requestWiFiRemoval()
+                } label: {
+                    Label(model.wifiBusy ? L("正在移除…") : L("移除所选网络"), systemImage: "wifi.slash")
+                }
+                .buttonStyle(GhostButtonStyle(compact: true))
+                .disabled(model.selectedWiFi.isEmpty || model.wifiBusy)
+            }
+        }
+        .card(padding: 14, radius: 14)
+    }
+
+    private func requestWiFiRemoval() {
+        guard !model.selectedWiFi.isEmpty, !model.wifiBusy else { return }
+        let execute: () -> Void = {
+            Task { await model.removeSelectedWiFi() }
+        }
+        guard prefs.confirmBeforeClean else {
+            execute()
+            return
+        }
+        pendingConfirm = CleanConfirmRequest(
+            title: L("移除选中的 {0} 个 Wi-Fi 网络？", [String(describing: (model.selectedWiFi.count))]),
+            message: L("这些网络会从系统已保存列表中移除，再次连接时需要重新输入密码。"),
+            confirmTitle: L("移除"),
+            action: execute
+        )
     }
 
     private func sectionCard(_ section: (category: PrivacyItem.Category, items: [PrivacyItem])) -> some View {
@@ -318,15 +520,7 @@ struct PrivacyView: View {
             }
             Spacer()
             Button {
-                cleaning = true
-                Task {
-                    await model.clean()
-                    state.refreshDisk()
-                    if let report = model.report {
-                        state.showToast(report.freedSummary)
-                    }
-                    cleaning = false
-                }
+                requestClean()
             } label: {
                 Label(cleaning ? L("正在清理…") : L("清理所选痕迹"), systemImage: "trash")
             }

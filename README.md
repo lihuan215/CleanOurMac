@@ -31,13 +31,13 @@ CleanOurMac 是一个使用 SwiftUI 编写的原生 macOS 清理工具（macOS 1
 | --- | --- |
 | ![概览](docs/images/dashboard.jpg) | ![智能扫描](docs/images/smart-care.jpg) |
 
-| 清理 | 隐私清理 |
+| 系统垃圾 | 隐私清理 |
 | --- | --- |
-| ![清理](docs/images/cleanup.jpg) | ![隐私清理](docs/images/privacy.jpg) |
+| ![系统垃圾](docs/images/cleanup.jpg) | ![隐私清理](docs/images/privacy.jpg) |
 
-| 空间分析 |
+| 磁盘分析 |
 | --- |
-| ![空间分析](docs/images/space-lens.jpg) |
+| ![磁盘分析](docs/images/space-lens.jpg) |
 
 ---
 
@@ -46,13 +46,13 @@ CleanOurMac 是一个使用 SwiftUI 编写的原生 macOS 清理工具（macOS 1
 ### 清理与整理
 
 - **智能扫描**：一次体检汇总系统垃圾、隐私痕迹、大文件与重复文件，可一键清理安全项
-- **规则清理**：缓存、日志、窗口恢复状态、沙盒缓存、废纸篓、Xcode 与开发缓存、包管理器缓存（npm / yarn / pnpm / Homebrew / pip / Go / Cargo / Gradle）、浏览器缓存、邮件附件、iOS 备份、下载目录旧文件等 18 条内置规则（见 [RULES.md](RULES.md)）
+- **系统垃圾**：缓存、日志、窗口恢复状态、沙盒缓存、废纸篓、Xcode 与开发缓存、包管理器缓存（npm / pnpm / Cargo / Gradle）、iOS 备份、下载目录旧文件等 14 条内置规则（浏览器与邮件缓存的重复规则已收敛，浏览器缓存由用户缓存统一覆盖，邮件附件由独立模块管理；见 [RULES.md](RULES.md)）
 - **大文件**：扫描桌面、下载、文稿与媒体目录，按体积与类型排序（阈值 100 MB / 500 MB / 1 GB）
 - **重复文件**：体积分组 → 首尾 4 KB 预哈希 → 全量 SHA-256，每组自动保留原始文件
 - **相似图片**：基于 Vision 特征向量聚类，每组推荐保留最清晰的一张（最多分析 600 张）
-- **隐私清理**：Safari / Chrome / Edge / Brave / Firefox 历史、Cookie 与缓存，最近使用文件，剪贴板；运行中的浏览器默认跳过并提示
+- **隐私清理**：Safari / Chrome / Edge / Brave / Firefox 历史与 Cookie、最近使用文件、剪贴板（浏览器缓存由系统垃圾的「用户缓存」规则统一清理）；运行中的浏览器默认跳过并提示
 - **邮件附件**：扫描邮件下载的附件缓存，不影响邮件正文
-- **空间分析**：树图（treemap）可视化磁盘占用，逐层进入目录并支持移入废纸篓
+- **磁盘分析**：树图（treemap）可视化磁盘占用，逐层进入目录并支持移入废纸篓
 
 ### 应用与系统管理
 
@@ -61,7 +61,7 @@ CleanOurMac 是一个使用 SwiftUI 编写的原生 macOS 清理工具（macOS 1
 - **应用更新**：检查 App Store（iTunes Lookup）与 Sparkle 分发应用的新版本；支持在后台触发 App Store 更新与进度追踪
 - **登录项管理**：管理登录 App、LaunchAgent、LaunchDaemon，支持启用/停用与移除
 - **扩展管理**：通过 `pluginkit` 管理访达、Safari、快速查看与 Spotlight 扩展
-- **系统优化**：刷新 DNS 缓存、重建 Launch Services、精简本地时间机器快照、重建 Spotlight 索引、执行维护脚本、校验启动磁盘
+- **系统维护**：刷新 DNS 缓存、重建 Launch Services、精简本地时间机器快照、重建 Spotlight 索引、执行维护脚本、校验启动磁盘
 - **系统状态**：实时 CPU、内存、压缩内存/交换、网络、磁盘、电池与负载
 - **活动记录**：最多保存 300 条清理/卸载/维护记录；卸载类记录支持将废纸篓中的条目「放回原处」
 
@@ -100,9 +100,10 @@ CleanOurMac 的所有删除操作都经过 `Cleaner` → `DeletionGuard`：
 | 权限 | 用途 | 是否必需 |
 | --- | --- | --- |
 | 完全磁盘访问（FDA） | 读取/清理邮件附件、Safari 数据、其他应用沙盒容器 | 可选；不授权时会跳过受保护目录 |
-| 管理员授权（按次） | 清理 `/Library` 系统级缓存与残留、移除系统级后台服务 | 按需弹出 |
+| 管理员授权（按次） | 清理 `/Library` 系统级缓存与残留、移除系统级后台服务与已保存 Wi-Fi 网络 | 按需弹出 |
 | 自动化（System Events） | 读取与管理「登录 App」 | 可选 |
-| 辅助功能 | 在 App Store 更新页自动点击「更新」 | 可选，仅应用更新模块使用 |
+| 辅助功能 | 在 App Store 更新页自动点击「更新」 | 可选，默认关闭，可在设置开启 |
+| 照片图库（Photos） | 扫描照片图库中的相似照片；删除需系统确认并进入「最近删除」 | 可选，仅照片图库相似扫描使用 |
 
 ---
 

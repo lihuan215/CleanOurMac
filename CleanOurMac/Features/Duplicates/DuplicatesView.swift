@@ -12,14 +12,24 @@ final class DuplicatesModel: ObservableObject {
     @Published var groups: [DuplicateGroup] = []
     @Published var expanded: Set<String> = []
     @Published var selected: Set<String> = []
+    /// 用户选择忽略的重复组
+    @Published var ignoredGroups: Set<String> = []
     @Published var scanning = false
     @Published var hasScanned = false
     @Published var stage = ""
     @Published var progress: Double = 0
     @Published var report: CleanReport?
+    /// 扫描后被修改、本次跳过删除的文件数量
+    @Published var changedCount = 0
+    /// 分组 ID -> 用户指定的保留文件路径；未指定时使用第一份（最早修改）
+    private var keepers: [String: String] = [:]
+
+    var visibleGroups: [DuplicateGroup] {
+        groups.filter { !ignoredGroups.contains($0.id) }
+    }
 
     var totalWasted: Int64 {
-        groups.reduce(0) { $0 + $1.wasted }
+        visibleGroups.reduce(0) { $0 + $1.wasted }
     }
 
     var selectedSize: Int64 {
@@ -46,18 +56,16 @@ final class DuplicatesModel: ObservableObject {
             self?.progress = value.ratio
         }
         groups = found
+        ignoredGroups = []
 
-        // 默认勾选每组中除“原始文件”外的副本
-        var defaults: Set<String> = []
-        for group in found {
-            group.files.dropFirst().forEach { defaults.insert($0.id) }
-        }
-        selected = defaults
+        // 不默认勾选任何副本：由用户逐项确认后再删除，避免误删重复文件
+        selected = []
+        keepers = keepers.filter { key, _ in found.contains { $0.id == key } }
         expanded = Set(found.prefix(1).map { $0.id })
         scanning = false
         hasScanned = true
-        stage = L("扫描完成")
-        progress = 1
+        stage = token.isCancelled ? L("已停止扫描，结果可能不完整") : L("扫描完成")
+        progress = token.isCancelled ? progress : 1
     }
 
     /// 停止扫描，保留已经找到的分组
@@ -69,9 +77,27 @@ final class DuplicatesModel: ObservableObject {
         selected.contains(file.id)
     }
 
-    func toggle(_ file: DuplicateFile) {
-        // 每组第一份作为原始文件保留，不允许勾选删除
-        guard file.id != keeperID(of: file) else { return }
+    /// 当前分组的保留文件：优先用户指定，否则为第一份（最早修改）
+    func keeper(of group: DuplicateGroup) -> DuplicateFile {
+        if let path = keepers[group.id], let match = group.files.first(where: { $0.url.path == path }) {
+            return match
+        }
+        return group.files[0]
+    }
+
+    func isKeeper(_ file: DuplicateFile, in group: DuplicateGroup) -> Bool {
+        keeper(of: group).id == file.id
+    }
+
+    /// 切换保留项：新保留文件自动取消勾选
+    func setKeeper(_ file: DuplicateFile, in group: DuplicateGroup) {
+        keepers[group.id] = file.url.path
+        selected.remove(file.id)
+    }
+
+    func toggle(_ file: DuplicateFile, in group: DuplicateGroup) {
+        // 保留文件不允许勾选删除
+        guard !isKeeper(file, in: group) else { return }
         if selected.contains(file.id) {
             selected.remove(file.id)
         } else {
@@ -79,17 +105,23 @@ final class DuplicatesModel: ObservableObject {
         }
     }
 
-    private func keeperID(of file: DuplicateFile) -> String? {
-        groups.first { $0.files.contains(file) }?.files.first?.id
+    func ignoreGroup(_ group: DuplicateGroup) {
+        ignoredGroups.insert(group.id)
+        selected.subtract(group.files.map(\.id))
+    }
+
+    private func selectableIDs(in group: DuplicateGroup) -> Set<String> {
+        let keep = keeper(of: group).id
+        return Set(group.files.filter { $0.id != keep }.map { $0.id })
     }
 
     func groupSelected(_ group: DuplicateGroup) -> Bool {
-        let ids = Set(group.files.dropFirst().map { $0.id })
+        let ids = selectableIDs(in: group)
         return !ids.isEmpty && ids.isSubset(of: selected)
     }
 
     func toggleGroup(_ group: DuplicateGroup) {
-        let ids = Set(group.files.dropFirst().map { $0.id })
+        let ids = selectableIDs(in: group)
         if ids.isSubset(of: selected) {
             selected.subtract(ids)
         } else {
@@ -119,8 +151,37 @@ final class DuplicatesModel: ObservableObject {
 
     func clean() async {
         guard !selected.isEmpty else { return }
+        changedCount = 0
         let chosen = groups.flatMap { $0.files }.filter { selected.contains($0.id) }
-        let entries = chosen.map {
+
+        // 删除前复核 size + mtime：扫描后被编辑过的文件不再按重复副本删除
+        var unchanged: [DuplicateFile] = []
+        var changedIDs = Set<String>()
+        for file in chosen {
+            let values = try? file.url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+            let currentSize = values?.fileSize.map { Int64($0) }
+            let currentModified = values?.contentModificationDate
+            let sameSize = currentSize == file.size
+            let sameTime: Bool
+            if let old = file.modified, let now = currentModified {
+                sameTime = abs(old.timeIntervalSince(now)) < 1
+            } else {
+                sameTime = file.modified == nil && currentModified == nil
+            }
+            if sameSize && sameTime {
+                unchanged.append(file)
+            } else {
+                changedIDs.insert(file.id)
+            }
+        }
+        changedCount = changedIDs.count
+        guard !unchanged.isEmpty else {
+            self.report = nil
+            selected.subtract(changedIDs)
+            return
+        }
+
+        let entries = unchanged.map {
             ScanEntry(url: $0.url, size: $0.size, modified: $0.modified, isDirectory: false)
         }
         let report = await Cleaner.trash(entries)
@@ -131,13 +192,17 @@ final class DuplicatesModel: ObservableObject {
         let removed = Set(report.removed)
         var updated: [DuplicateGroup] = []
         for group in groups {
-            let remain = group.files.filter { !removed.contains($0.url.path) }
+            let remain = group.files.filter {
+                !removed.contains($0.url.path) && !changedIDs.contains($0.id)
+            }
             if remain.count > 1 {
                 updated.append(DuplicateGroup(hash: group.hash, size: group.size, files: remain))
             }
         }
         groups = updated
         selected = []
+        keepers = keepers.filter { key, _ in updated.contains { $0.id == key } }
+        ignoredGroups = ignoredGroups.filter { id in updated.contains { $0.id == id } }
         expanded = expanded.filter { id in groups.contains { $0.id == id } }
 
         HistoryStore.shared.append(ActivityRecord(
@@ -145,7 +210,8 @@ final class DuplicatesModel: ObservableObject {
             title: L("清理重复文件"),
             detail: L("移除 {0} 个副本，失败 {1} 项", [String(describing: (report.removedCount)), String(describing: (report.failures.count))]),
             freed: report.freed,
-            itemCount: report.removedCount
+            itemCount: report.removedCount,
+            restoreMap: report.trashMap.isEmpty ? nil : report.trashMap
         ))
     }
 }
@@ -153,7 +219,9 @@ final class DuplicatesModel: ObservableObject {
 struct DuplicatesView: View {
     @StateObject private var model = DuplicatesModel()
     @EnvironmentObject private var state: AppState
+    @ObservedObject private var prefs = Preferences.shared
     @State private var cleaning = false
+    @State private var pendingConfirm: CleanConfirmRequest?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -164,6 +232,45 @@ struct DuplicatesView: View {
         }
         .task {
             if !model.hasScanned { await model.scan() }
+        }
+        .cleanConfirm($pendingConfirm)
+    }
+
+    private func requestClean() {
+        guard model.selectedCount > 0, !cleaning else { return }
+        let execute = { runClean() }
+        guard prefs.confirmBeforeClean else {
+            execute()
+            return
+        }
+        pendingConfirm = CleanConfirmRequest(
+            title: L("确认移除选中的重复副本？"),
+            message: L("将移除 {0} 份副本，约 {1}，每组原始文件会保留。", [String(describing: (model.selectedCount)), String(describing: (Format.bytes(model.selectedSize)))]),
+            confirmTitle: L("移除"),
+            action: execute
+        )
+    }
+
+    private func runClean() {
+        guard !cleaning else { return }
+        cleaning = true
+        Task {
+            await model.clean()
+            state.refreshDisk()
+            state.refreshTrash()
+            if let report = model.report {
+                if model.changedCount > 0 {
+                    state.showToast(L("{0}，{1} 个文件扫描后被修改已跳过", [
+                        String(describing: (report.freedSummary)),
+                        String(describing: (model.changedCount))
+                    ]), offerEmptyTrash: report.trashedBytes > 0)
+                } else {
+                    state.showToast(report.freedSummary, offerEmptyTrash: report.trashedBytes > 0)
+                }
+            } else if model.changedCount > 0 {
+                state.showToast(L("{0} 个文件在扫描后被修改，已跳过删除", [String(describing: (model.changedCount))]))
+            }
+            cleaning = false
         }
     }
 
@@ -217,7 +324,7 @@ struct DuplicatesView: View {
                 summary
                 ScrollView {
                     LazyVStack(spacing: 10) {
-                        ForEach(model.groups) { group in
+                        ForEach(model.visibleGroups) { group in
                             groupCard(group)
                         }
                     }
@@ -231,14 +338,20 @@ struct DuplicatesView: View {
         HStack(spacing: 18) {
             IconBadge(symbol: "doc.on.doc", size: 38)
             VStack(alignment: .leading, spacing: 3) {
-                Text(L("{0} 组重复文件 · 可回收 {1}", [String(describing: (Format.count(model.groups.count))), String(describing: (Format.bytes(model.totalWasted)))]))
+                Text(L("{0} 组重复文件 · 可回收 {1}", [String(describing: (Format.count(model.visibleGroups.count))), String(describing: (Format.bytes(model.totalWasted)))]))
                     .font(.display(15, weight: .semibold))
                     .foregroundStyle(Theme.text)
-                Text(L("每组的原始文件会自动保留，只删除多出来的副本"))
+                Text(L("每组保留一份原始文件（右键可更换保留项），只删除多出来的副本"))
                     .font(.system(size: 11))
                     .foregroundStyle(Theme.textFaint)
             }
             Spacer()
+            if !model.ignoredGroups.isEmpty {
+                Button(L("恢复已忽略的 {0} 组", [String(describing: (model.ignoredGroups.count))])) {
+                    model.ignoredGroups = []
+                }
+                .buttonStyle(GhostButtonStyle(compact: true))
+            }
             if model.selectedCount > 0 {
                 Text(L("已选 {0} 份 · {1}", [String(describing: (Format.count(model.selectedCount))), String(describing: (Format.bytes(model.selectedSize)))]))
                     .font(.numeric(11.5, weight: .semibold))
@@ -297,8 +410,8 @@ struct DuplicatesView: View {
             if model.expanded.contains(group.id) {
                 Divider().overlay(Theme.stroke)
                 VStack(spacing: 1) {
-                    ForEach(Array(group.files.enumerated()), id: \.element.id) { index, file in
-                        fileRow(file, isKeeper: index == 0)
+                    ForEach(Array(group.files.enumerated()), id: \.element.id) { _, file in
+                        fileRow(file, group: group)
                     }
                 }
                 .padding(.vertical, 4)
@@ -306,12 +419,16 @@ struct DuplicatesView: View {
         }
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.card))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.stroke, lineWidth: 1))
+        .contextMenu {
+            Button(L("忽略此组")) { model.ignoreGroup(group) }
+        }
     }
 
-    private func fileRow(_ file: DuplicateFile, isKeeper: Bool) -> some View {
-        HStack(spacing: 10) {
+    private func fileRow(_ file: DuplicateFile, group: DuplicateGroup) -> some View {
+        let isKeeper = model.isKeeper(file, in: group)
+        return HStack(spacing: 10) {
             Button {
-                model.toggle(file)
+                model.toggle(file, in: group)
             } label: {
                 Image(systemName: isKeeper
                       ? "lock.fill"
@@ -357,6 +474,13 @@ struct DuplicatesView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 4)
+        .contextMenu {
+            Button(L("快速查看")) { QuickLookCoordinator.shared.show(file.url) }
+            Button(L("在访达中显示")) { state.reveal(file.url) }
+            if !isKeeper {
+                Button(L("设为保留")) { model.setKeeper(file, in: group) }
+            }
+        }
     }
 
     private var footer: some View {
@@ -367,7 +491,7 @@ struct DuplicatesView: View {
                     .foregroundStyle(report.failures.isEmpty ? Theme.accent : Theme.warn)
             } else {
                 Text(model.selected.isEmpty
-                     ? L("默认已勾选副本，原始文件保持不动")
+                     ? L("勾选不再需要的副本，每组原始文件保持不动")
                      : L("已选 {0} 份 · {1}", [String(describing: (Format.count(model.selectedCount))), String(describing: (Format.bytes(model.selectedSize)))]))
                     .font(.system(size: 11.5))
                     .foregroundStyle(Theme.textFaint)
@@ -378,15 +502,7 @@ struct DuplicatesView: View {
                     .buttonStyle(GhostButtonStyle(compact: true))
             }
             Button {
-                cleaning = true
-                Task {
-                    await model.clean()
-                    state.refreshDisk()
-                    if let report = model.report {
-                        state.showToast(report.freedSummary)
-                    }
-                    cleaning = false
-                }
+                requestClean()
             } label: {
                 Label(cleaning ? L("正在移除…") : L("移除所选副本"), systemImage: "trash")
             }

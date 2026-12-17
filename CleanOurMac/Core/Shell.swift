@@ -9,7 +9,8 @@ enum Shell {
     }
 
     /// 普通权限执行，不经过 shell（参数逐个传递，避免注入）
-    static func run(_ path: String, _ args: [String]) async -> Result {
+    /// - Parameter timeout: 超时秒数；超时后会先发送 SIGTERM，再兜底 SIGKILL
+    static func run(_ path: String, _ args: [String], timeout: TimeInterval? = nil) async -> Result {
         await withCheckedContinuation { (continuation: CheckedContinuation<Result, Never>) in
             DispatchQueue.global(qos: .userInitiated).async {
                 let process = Process()
@@ -24,17 +25,60 @@ enum Shell {
                     continuation.resume(returning: Result(status: -1, output: error.localizedDescription))
                     return
                 }
+
+                let state = TimeoutState()
+                var timer: DispatchSourceTimer?
+                if let timeout, timeout > 0 {
+                    let source = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
+                    source.schedule(deadline: .now() + timeout)
+                    source.setEventHandler {
+                        guard process.isRunning else { return }
+                        state.markTimedOut()
+                        process.terminate()
+                        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1) {
+                            if process.isRunning {
+                                kill(process.processIdentifier, SIGKILL)
+                            }
+                        }
+                    }
+                    source.resume()
+                    timer = source
+                }
+
                 let data = pipe.fileHandleForReading.readDataToEndOfFile()
                 process.waitUntilExit()
-                let text = String(data: data, encoding: .utf8) ?? ""
+                timer?.cancel()
+                var text = String(data: data, encoding: .utf8) ?? ""
+                if state.timedOut {
+                    let note = L("操作超时，已终止")
+                    text = text.isEmpty ? note : text + "\n" + note
+                }
                 continuation.resume(returning: Result(status: process.terminationStatus, output: text))
             }
         }
     }
 
     /// 通过 shell 执行一段命令（内部自行负责转义）
-    static func runShell(_ command: String) async -> Result {
-        await run("/bin/zsh", ["-c", command])
+    static func runShell(_ command: String, timeout: TimeInterval? = nil) async -> Result {
+        await run("/bin/zsh", ["-c", command], timeout: timeout)
+    }
+}
+
+/// 跨线程记录子进程是否已超时（避免数据竞争）
+private final class TimeoutState {
+    private let lock = NSLock()
+    private var value = false
+
+    var timedOut: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return value
+    }
+
+    func markTimedOut() {
+        lock.lock()
+        value = true
+        lock.unlock()
     }
 }
 

@@ -138,7 +138,8 @@ final class CleanupModel: ObservableObject {
             title: L("清理系统垃圾"),
             detail: L("移除 {0} 项，失败 {1} 项", [String(describing: (report.removedCount)), String(describing: (report.failures.count))]),
             freed: report.freed,
-            itemCount: report.removedCount
+            itemCount: report.removedCount,
+            restoreMap: report.trashMap.isEmpty ? nil : report.trashMap
         ))
     }
 }
@@ -149,7 +150,9 @@ struct CleanupView: View {
     @StateObject private var model = CleanupModel()
     @EnvironmentObject private var state: AppState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ObservedObject private var prefs = Preferences.shared
     @State private var cleaning = false
+    @State private var pendingConfirm: CleanConfirmRequest?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -161,12 +164,51 @@ struct CleanupView: View {
         .task {
             if !model.hasScanned { await model.scan() }
         }
+        .cleanConfirm($pendingConfirm)
+    }
+
+    private func requestClean() {
+        guard !model.selectedEntries.isEmpty, !cleaning else { return }
+        let execute = { runClean() }
+        guard prefs.confirmBeforeClean else {
+            execute()
+            return
+        }
+        let trashPrefix = NSHomeDirectory() + "/.Trash/"
+        let hasTrash = model.selectedEntries.contains { $0.path.hasPrefix(trashPrefix) }
+        var message = L("将清理 {0} 项，约 {1}。", [String(describing: (model.selectedEntries.count)), String(describing: (Format.bytes(model.selectedSize)))])
+        if hasTrash {
+            message += " " + L("其中的废纸篓内容会被永久删除，无法恢复。")
+        }
+        pendingConfirm = CleanConfirmRequest(
+            title: L("确认清理选中的项目？"),
+            message: message,
+            confirmTitle: L("清理"),
+            action: execute
+        )
+    }
+
+    private func runClean() {
+        guard !cleaning else { return }
+        Task {
+            cleaning = true
+            await model.clean()
+            state.refreshDisk()
+            state.refreshTrash()
+            cleaning = false
+            if let report = model.report {
+                state.showToast(
+                    report.preview ? report.freedSummary : L("清理完成，释放 {0}", [String(describing: (Format.bytes(report.freed)))]),
+                    offerEmptyTrash: report.trashedBytes > 0
+                )
+            }
+        }
     }
 
     private var header: some View {
         HStack(alignment: .center, spacing: 18) {
             VStack(alignment: .leading, spacing: 5) {
-                Text(L("清理"))
+                Text(L("系统垃圾"))
                     .font(.display(28, weight: .bold))
                     .foregroundStyle(Theme.text)
                 Text(L("扫描缓存、日志、废纸篓与开发残留，默认只勾选安全项"))
@@ -334,18 +376,7 @@ struct CleanupView: View {
             }
 
             Button {
-                Task {
-                    cleaning = true
-                    await model.clean()
-                    state.refreshDisk()
-                    cleaning = false
-                    if let report = model.report {
-                        if !report.preview {
-                            state.lastJunkSize = max(0, state.lastJunkSize - report.freed)
-                        }
-                        state.showToast(report.preview ? report.freedSummary : L("清理完成，释放 {0}", [String(describing: (Format.bytes(report.freed)))]))
-                    }
-                }
+                requestClean()
             } label: {
                 Label(cleaning ? L("清理中…") : L("开始清理"), systemImage: "sparkles")
             }

@@ -1,7 +1,7 @@
 import Foundation
 
 /// 扫描取消令牌：跨线程安全，供后台扫描循环轮询
-final class ScanToken {
+final class ScanToken: @unchecked Sendable {
     private let lock = NSLock()
     private var cancelled = false
 
