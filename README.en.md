@@ -17,7 +17,7 @@
   <a href="https://github.com/lihuan215/CleanOurMac/releases"><img src="https://img.shields.io/github/v/release/lihuan215/CleanOurMac" alt="Latest Release"></a>
 </p>
 
-[中文 README](README.md)
+[中文 README](README.md) · [Official Website](https://cleanourmac.viju.cn)
 
 CleanOurMac is a native macOS 14+ utility written in SwiftUI (Universal: Apple Silicon & Intel). It is built around **local processing, Trash-first deletions, and layered safety checks**: personal files go to the Trash by default, while system-level cleanup requires administrator authorization with an explicit permanent-deletion warning.
 
@@ -123,7 +123,7 @@ Details on deletion boundaries and uninstall flow: [SAFETY.md](SAFETY.md) and [A
 
 ## Download & Install
 
-Download the latest `CleanOurMac-<version>.dmg` from [GitHub Releases](https://github.com/lihuan215/CleanOurMac/releases), open it and drag `CleanOurMac.app` into Applications.
+Download the latest `CleanOurMac-<version>.dmg` from the [Official Website](https://cleanourmac.viju.cn/#download) or [GitHub Releases](https://github.com/lihuan215/CleanOurMac/releases), open it and drag `CleanOurMac.app` into Applications. Website downloads are accelerated by Aliyun OSS.
 
 ### First launch of an unnotarized app (important)
 

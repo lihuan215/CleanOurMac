@@ -29,3 +29,6 @@ xcuserdata/
 *.key
 sparkle_ed_private_key
 .swiftlintcache
+
+# 官网静态站点仅在本地与服务器维护，不入 Git
+website/

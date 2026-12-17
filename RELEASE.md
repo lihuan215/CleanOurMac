@@ -74,6 +74,26 @@ TEAM_ID="<团队ID>" NOTARY_PROFILE="cleanourmac-notary" \
 
 `release.sh` 会执行 Developer ID 签名、DMG 公证与装订；GitHub Actions workflow 中相应地把 `SIGN_IDENTITY` / `TEAM_ID` / 公证凭据改为仓库 Secret 并去掉 `SKIP_NOTARIZE=1`。
 
+## 官网与 OSS 下载同步（每次发布必做）
+
+官网为纯静态页，源码在本地 `website/`（已加入 `.gitignore`，**不提交到 GitHub**），线上直接由阿里云服务器 `120.26.200.221` 的系统 nginx 托管静态目录 `/usr/share/nginx/cleanourmac`（配置 `/etc/nginx/conf.d/cleanourmac.conf`，不走 Docker）。正式访问域名：<https://cleanourmac.viju.cn>。
+
+官网下载文件托管在阿里云 OSS（Bucket `viju`，对象前缀 `cleanourmac/`，公共读），下载地址形如 `https://viju.oss-cn-beijing.aliyuncs.com/cleanourmac/CleanOurMac-<版本>.dmg`。
+
+OSS 访问密钥只保存在维护者本机 `~/.config/cleanourmac/oss.env`（权限 600，不入库、不上传），部署脚本启动时自动读取。
+
+每次发布新版本、拿到 `dist/CleanOurMac-<版本>.dmg` 与 `dist/appcast.xml` 后执行：
+
+```bash
+# 上传 DMG 与 appcast 到 OSS → 更新官网版本/大小/SHA-256/下载链接 → 重新部署官网
+./website/publish-release.sh <版本号>
+
+# 仅上传 OSS 并更新官网页面，不部署服务器
+SKIP_DEPLOY=1 ./website/publish-release.sh <版本号>
+```
+
+脚本会覆盖 OSS 上的 `cleanourmac/CleanOurMac-<版本>.dmg` 与 `cleanourmac/appcast.xml`，并同步更新 `website/index.html` 中的下载链接、版本号、安装包大小与 SHA-256；随后调用 `website/deploy.sh` 将页面同步到阿里云服务器的 nginx 静态目录并重载 nginx。部署需要本机私钥 `~/.ssh/cleanourmac_deploy_ed25519`（`~/.ssh/config` 别名 `cleanourmac-aliyun`）。
+
 ## 检查清单
 
 - [ ] `CHANGELOG.md` 已更新并写好发布日期
@@ -81,6 +101,7 @@ TEAM_ID="<团队ID>" NOTARY_PROFILE="cleanourmac-notary" \
 - [ ] `Info.plist` 的 `SUPublicEDKey` 与发布所用 EdDSA 私钥匹配
 - [ ] 发布 tag 为 `v<版本号>`（与 `SPARKLE_FEED_URL` 版本路径一致）
 - [ ] GitHub Release 同时包含 `CleanOurMac-<version>.dmg` 与 `appcast.xml`
+- [ ] 已执行 `./website/publish-release.sh <版本号>`，OSS 与官网下载地址已同步
 - [ ] 使用旧版本应用点击「检查更新」能发现新版本并完成签名校验
 
 ## Homebrew Cask（预留）

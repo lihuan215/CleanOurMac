@@ -17,7 +17,7 @@
   <a href="https://github.com/lihuan215/CleanOurMac/releases"><img src="https://img.shields.io/github/v/release/lihuan215/CleanOurMac" alt="Latest Release"></a>
 </p>
 
-[English README](README.en.md)
+[English README](README.en.md) · [官方网站](https://cleanourmac.viju.cn)
 
 CleanOurMac 是一个使用 SwiftUI 编写的原生 macOS 清理工具（macOS 14+，同时支持 Apple Silicon 与 Intel）。它强调**本地处理、废纸篓优先、删除前多层校验**：个人文件默认移入废纸篓，系统级清理需要管理员授权并明确提示永久删除。
 
@@ -123,7 +123,7 @@ CleanOurMac 的所有删除操作都经过 `Cleaner` → `DeletionGuard`：
 
 ## 下载与安装
 
-前往 [GitHub Releases](https://github.com/lihuan215/CleanOurMac/releases) 下载最新的 `CleanOurMac-<版本>.dmg`，打开后将 `CleanOurMac.app` 拖入「应用程序」。
+前往 [官方网站](https://cleanourmac.viju.cn/#download) 或 [GitHub Releases](https://github.com/lihuan215/CleanOurMac/releases) 下载最新的 `CleanOurMac-<版本>.dmg`，打开后将 `CleanOurMac.app` 拖入「应用程序」。官网下载由阿里云 OSS 提供加速。
 
 ### 关于未公证应用的首次打开（重要）
 
