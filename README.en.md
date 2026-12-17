@@ -5,7 +5,8 @@
 </p>
 
 <p align="center">
-  A native macOS cleaner: clean caches and junk, find large / duplicate files and similar photos, manage privacy traces, uninstall apps, login items, extensions, and analyze disk usage.
+  Mac users have long suffered from a certain "Clean" utility. So I built my own:<br>
+  a native macOS cleaner for caches and junk, large files, duplicate files and similar photos, privacy traces, app uninstall, login items, extensions and disk space.
 </p>
 
 <p align="center">
