@@ -50,6 +50,8 @@ final class UpdaterModel: ObservableObject {
     )
 
     private var progressTask: Task<Void, Never>?
+    /// 刚打开 App Store 更新页时列表可能还没加载完，在此之前允许空快照继续轮询
+    private var progressWaitDeadline: Date?
     private var samples: [String: (percent: Double, date: Date, rate: Double)] = [:]
     /// 已触发过“更新完成后刷新”的任务，避免轮询期间重复刷新
     private var refreshedAfterUpdate: Set<String> = []
@@ -212,8 +214,7 @@ final class UpdaterModel: ObservableObject {
         }
 
         if needsPermission {
-            AppStoreAutomation.presentUpdatesPage()
-            notify(L("批量更新已暂停：请授予辅助功能权限后再试"))
+            notify(L("批量更新已暂停：请授予辅助功能权限并重启 CleanOurMac 后再试"))
             return
         }
         let snapshot = await AppStoreAutomation.progressSnapshot()
@@ -279,10 +280,12 @@ final class UpdaterModel: ObservableObject {
 
     /// 后台触发 App Store 更新，并在模块内跟踪下载进度
     private func openAppStoreUpdate(_ update: AppUpdate, url: URL, notify: @escaping (String) -> Void) {
-        // 默认只打开 App Store 更新页由用户手动确认；自动点击需要用户在设置中显式开启
+        // 默认尝试静默更新（后台点击 App Store 的「更新」按钮并同步进度）；
+        // 仅在用户手动关闭自动点击时退化为只打开 App Store 更新页
         guard Preferences.shared.appStoreAutoUpdate else {
             AppStoreAutomation.presentUpdatesPage()
             notify(L("已打开 App Store 更新页，请手动点击「更新」"))
+            startStoreSync(waitForRows: true)
             return
         }
         downloadingID = update.id
@@ -311,10 +314,10 @@ final class UpdaterModel: ObservableObject {
                 notify(L("该应用已是最新版本"))
                 Task { await self.check() }
             case .needsPermission:
-                notify(L("已打开 App Store，授予辅助功能权限后可自动点击「更新」"))
+                notify(L("需要辅助功能权限才能自动更新，请在系统设置中授权并重启 CleanOurMac"))
             case .notFound, .failed:
-                AppStoreAutomation.presentUpdatesPage()
-                notify(L("未能自动触发更新，已在 App Store 中打开更新页"))
+                notify(L("未能自动触发更新，请在 App Store 中手动更新"))
+                startStoreSync(waitForRows: true)
             }
         }
     }
@@ -349,13 +352,29 @@ final class UpdaterModel: ObservableObject {
                     notify(L("该应用已是最新版本"))
                     Task { await self.check() }
                 case .needsPermission:
-                    notify(L("已打开 App Store，授予辅助功能权限后可自动点击「更新」"))
+                    notify(L("需要辅助功能权限才能自动更新，请在系统设置中授权并重启 CleanOurMac"))
                 case .notFound, .failed:
                     notify(L("继续更新失败，请在 App Store 中手动操作"))
                 }
             }
             if !storeProgress.isEmpty {
                 startProgressMonitoring()
+            }
+        }
+    }
+
+    /// 打开 App Store 更新页后同步一次状态并开始轮询；waitForRows 用于等待商店刚打开时列表加载
+    private func startStoreSync(waitForRows: Bool = false) {
+        if waitForRows {
+            progressWaitDeadline = Date().addingTimeInterval(12)
+        }
+        Task {
+            let snapshot = await AppStoreAutomation.progressSnapshot()
+            syncStoreProgress(snapshot)
+            if !storeProgress.isEmpty || waitForRows {
+                startProgressMonitoring()
+            } else {
+                progressWaitDeadline = nil
             }
         }
     }
@@ -367,10 +386,17 @@ final class UpdaterModel: ObservableObject {
                 let snapshot = await AppStoreAutomation.progressSnapshot()
                 syncStoreProgress(snapshot)
                 if storeProgress.isEmpty {
+                    // 刚打开商店时列表尚未加载完，宽限一段时间再结束轮询
+                    if let deadline = progressWaitDeadline, Date() < deadline {
+                        try? await Task.sleep(nanoseconds: 1_000_000_000)
+                        continue
+                    }
                     // 下载结束或商店被切走，结束轮询，等下次触发或重新检查
+                    progressWaitDeadline = nil
                     progressTask = nil
                     return
                 }
+                progressWaitDeadline = nil
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
             }
         }

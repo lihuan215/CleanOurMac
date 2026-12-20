@@ -366,12 +366,26 @@ enum AppStoreAutomation {
     private static let bundleID = "com.apple.AppStore"
     private static let updatesPageURL = URL(string: "macappstore://showUpdatesPage")!
 
+    /// 本次启动是否已经弹过辅助功能引导，避免每次点击更新都重复弹窗
+    @MainActor
+    private static var didPromptAccessibility = false
+
+    /// 检查辅助功能权限；未授权时最多弹一次系统引导框
+    @MainActor
+    static func isAccessibilityTrusted() -> Bool {
+        if AXIsProcessTrusted() { return true }
+        guard !didPromptAccessibility else { return false }
+        didPromptAccessibility = true
+        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+        _ = AXIsProcessTrustedWithOptions(options)
+        return false
+    }
+
     /// 在后台后台触发指定应用更新（应用名按 App Store 标题匹配）
     @MainActor
     static func startUpdate(storeName: String?, fallbackName: String, timeout: TimeInterval = 20) async -> Outcome {
-        // 点击其他应用的界面需要辅助功能授权；未授权时弹系统引导框
-        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-        guard AXIsProcessTrustedWithOptions(options) else {
+        // 点击其他应用的界面需要辅助功能授权；未授权时返回提示，不再打开 App Store
+        guard isAccessibilityTrusted() else {
             return .needsPermission
         }
 
@@ -425,19 +439,9 @@ enum AppStoreAutomation {
                 continue
             }
 
-            if attempt < 2 {
-                // 后台点击；App Store 响应点击时会自行置前，立即隐藏
-                _ = AXUIElementPerformAction(button, kAXPressAction as CFString)
-                app.hide()
-            } else {
-                // 后台点击未生效时，短暂置前后再点击，完成后仍隐藏窗口
-                app.activate(options: [.activateAllWindows])
-                try? await Task.sleep(nanoseconds: 300_000_000)
-                if let fresh = targetRow(names: candidates, in: axApp)?.button {
-                    _ = AXUIElementPerformAction(fresh, kAXPressAction as CFString)
-                }
-                app.hide()
-            }
+            // 后台点击；App Store 响应点击时会自行置前，立即隐藏（不主动 activate，避免商店窗口弹到前台）
+            _ = AXUIElementPerformAction(button, kAXPressAction as CFString)
+            app.hide()
 
             // 最多等 1 秒确认状态变化
             for _ in 0..<5 {
@@ -465,8 +469,7 @@ enum AppStoreAutomation {
     /// 暂停正在下载的更新（点击 App Store 更新页上的圆形进度按钮）
     @MainActor
     static func pauseUpdate(storeName: String?, fallbackName: String, timeout: TimeInterval = 12) async -> Bool {
-        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-        guard AXIsProcessTrustedWithOptions(options) else { return false }
+        guard isAccessibilityTrusted() else { return false }
 
         let candidates = [storeName, fallbackName].compactMap { $0 }
         let deadline = Date().addingTimeInterval(timeout)
@@ -571,6 +574,7 @@ enum AppStoreAutomation {
 
     @MainActor
     private static func openHidden(_ url: URL) async {
+        let previousFrontmost = NSWorkspace.shared.frontmostApplication
         let config = NSWorkspace.OpenConfiguration()
         config.activates = false
         config.hides = true
@@ -580,6 +584,11 @@ enum AppStoreAutomation {
                 app?.hide()
                 continuation.resume()
             }
+        }
+        // 打开更新页后 App Store 仍可能自行置前：立即隐藏并把前台还给之前的应用
+        if let app = runningApp() { app.hide() }
+        if let previous = previousFrontmost, previous.bundleIdentifier != bundleID {
+            previous.activate(options: [.activateAllWindows])
         }
     }
 

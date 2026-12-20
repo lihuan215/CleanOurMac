@@ -13,7 +13,7 @@ final class Preferences: ObservableObject {
         didSet { defaults.set(confirmBeforeClean, forKey: Keys.confirm) }
     }
 
-    /// 是否允许通过辅助功能在 App Store 更新页自动点击「更新」（默认关闭，只打开更新页）
+    /// 是否允许通过辅助功能在 App Store 更新页自动点击「更新」（默认开启，保持静默更新体验）
     @Published var appStoreAutoUpdate: Bool {
         didSet { defaults.set(appStoreAutoUpdate, forKey: Keys.appStoreAutoUpdate) }
     }
@@ -68,7 +68,7 @@ final class Preferences: ObservableObject {
         defaults.removeObject(forKey: "menuBarShowsNetwork")
         defaults.removeObject(forKey: "menuBarHelperEnabled")
         confirmBeforeClean = defaults.object(forKey: Keys.confirm) as? Bool ?? true
-        appStoreAutoUpdate = defaults.object(forKey: Keys.appStoreAutoUpdate) as? Bool ?? false
+        appStoreAutoUpdate = defaults.object(forKey: Keys.appStoreAutoUpdate) as? Bool ?? true
         notificationsEnabled = defaults.object(forKey: Keys.notifications) as? Bool ?? true
         scheduledEnabled = defaults.object(forKey: Keys.scheduledEnabled) as? Bool ?? false
         scheduledHour = defaults.object(forKey: Keys.scheduledHour) as? Int ?? 10

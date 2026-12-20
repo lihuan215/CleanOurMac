@@ -1101,3 +1101,6 @@
 "需要注意" = "Requires Attention";
 "高耗电应用" = "High Energy Apps";
 "个人文件默认移入废纸篓，清理前会再次确认；需要管理员授权的系统级清理会明确提示。" = "Personal files go to the Trash by default, cleanup asks for confirmation, and administrator-level system cleanup clearly warns before proceeding.";
+"批量更新已暂停：请授予辅助功能权限并重启 CleanOurMac 后再试" = "Batch update paused: grant Accessibility permission and restart CleanOurMac, then try again";
+"需要辅助功能权限才能自动更新，请在系统设置中授权并重启 CleanOurMac" = "Accessibility permission is required for automatic updates. Grant it in System Settings and restart CleanOurMac.";
+"未能自动触发更新，请在 App Store 中手动更新" = "Could not trigger the update automatically. Please update manually in the App Store.";
