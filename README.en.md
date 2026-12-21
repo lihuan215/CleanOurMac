@@ -116,7 +116,7 @@ Details on deletion boundaries and uninstall flow: [SAFETY.md](SAFETY.md) and [A
 | Full Disk Access | Read/clean mail attachments, Safari data, sandbox containers of other apps | Optional; protected locations are skipped otherwise |
 | Administrator authorization (per action) | Clean `/Library` caches/leftovers, remove system-level services and saved Wi-Fi networks | Prompted as needed |
 | Automation (System Events) | Read/manage login apps | Optional |
-| Accessibility | Click "Update" on the App Store updates page | Optional, off by default; enable in Settings |
+| Accessibility | Click "Update" on the App Store updates page | On by default, can be disabled in Settings; clicking update triggers the macOS Accessibility permission prompt and requires a restart to take effect; when off, only opens the App Store updates page for manual confirmation |
 | Photos library | Scan the Photos library for similar photos; deletion requires system confirmation and goes to Recently Deleted | Optional, only for Photos library similar-photo scanning |
 
 ---
