@@ -2,6 +2,22 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [Unreleased]
+
+### 新增
+
+- 应用更新支持辅助功能权限检查：点击更新时首次按需弹出系统辅助功能授权引导
+- 打开 App Store 更新页后等待列表加载，并同步下载进度
+
+### 变更
+
+- App Store 自动点击「更新」改为默认开启（此前默认关闭），仍可在设置中关闭
+- 未授权辅助功能时提示授权并重启 CleanOurMac，不再自动打开 App Store
+
+### 修复
+
+- 后台点击 App Store 更新按钮及打开更新页后立即隐藏窗口，不再将 App Store 置于前台
+
 ## [1.0.2] - 2026-12-18
 
 ### 新增
