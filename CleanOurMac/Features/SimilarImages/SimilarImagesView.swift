@@ -311,7 +311,7 @@ struct SimilarImagesView: View {
                 MeterBar(value: model.progress, height: 5)
                     .frame(width: 260)
                 Text(L("最多分析 600 张图片，特征比对在本地完成"))
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 11))
                     .foregroundStyle(Theme.textFaint)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -349,7 +349,7 @@ struct SimilarImagesView: View {
                 Tag(text: L("可回收 {0}", [String(describing: (Format.bytes(group.wasted)))]), color: Theme.accent)
                 Spacer()
                 Text(L("每组保留 1 张"))
-                    .font(.system(size: 10))
+                    .font(.system(size: 11))
                     .foregroundStyle(Theme.textFaint)
             }
 
@@ -389,7 +389,7 @@ struct SimilarImagesView: View {
 
                 if keeper {
                     Text(L("保留"))
-                        .font(.system(size: 9, weight: .semibold))
+                        .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2.5)
@@ -405,14 +405,14 @@ struct SimilarImagesView: View {
             )
 
             Text(file.name)
-                .font(.system(size: 9.5, weight: .medium))
+                .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(Theme.textDim)
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .frame(width: 138)
 
             Text("\(file.width)×\(file.height) · \(Format.bytes(file.size))")
-                .font(.system(size: 9))
+                .font(.system(size: 11))
                 .foregroundStyle(Theme.textFaint)
         }
         .padding(6)
@@ -710,7 +710,7 @@ struct PhotoSimilarView: View {
                         .font(.display(14, weight: .bold))
                         .foregroundStyle(Theme.text)
                     Text("\(asset.width)×\(asset.height)")
-                        .font(.numeric(10.5))
+                        .font(.numeric(11))
                         .foregroundStyle(Theme.textFaint)
                 }
                 Spacer()
@@ -761,7 +761,7 @@ struct PhotoSimilarView: View {
                 MeterBar(value: model.progress, height: 5)
                     .frame(width: 260)
                 Text(L("最多分析 800 张照片，特征比对全部在本地完成"))
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 11))
                     .foregroundStyle(Theme.textFaint)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -856,7 +856,7 @@ struct PhotoSimilarView: View {
 
                 if keeper {
                     Text(L("保留"))
-                        .font(.system(size: 9, weight: .semibold))
+                        .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2.5)
@@ -872,13 +872,13 @@ struct PhotoSimilarView: View {
             )
 
             Text(asset.created.map { Format.date($0) } ?? L("未知时间"))
-                .font(.system(size: 9.5, weight: .medium))
+                .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(Theme.textDim)
                 .lineLimit(1)
                 .frame(width: 138)
 
             Text("\(asset.width)×\(asset.height)")
-                .font(.system(size: 9))
+                .font(.system(size: 11))
                 .foregroundStyle(Theme.textFaint)
         }
         .padding(6)
@@ -907,7 +907,7 @@ struct PhotoSimilarView: View {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
                     Text("\(Int(min(1, max(0, model.progress)) * 100))% · \(model.phase)")
-                        .font(.system(size: 10.5))
+                        .font(.system(size: 11))
                         .foregroundStyle(Theme.textDim)
                 }
             } else if model.accessDenied {

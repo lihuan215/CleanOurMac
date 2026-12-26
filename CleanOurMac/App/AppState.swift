@@ -91,8 +91,16 @@ struct NavGroup: Identifiable {
     let title: String
     let icon: String
     let modules: [Module]
+    /// 分组徽标底色：单独指定，不与任何子项重色，避免展开后相邻图标同色
+    let badgeHex: UInt32
 
     var tint: Color { modules.first?.tint ?? Theme.accent }
+
+    var badgeTint: Color { Color(hex: badgeHex) }
+    var badgeGradient: LinearGradient {
+        LinearGradient(colors: [badgeTint, badgeTint.opacity(0.78)],
+                       startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
 }
 
 /// 侧栏导航项：单个模块，或一个可展开的分组
@@ -114,13 +122,13 @@ enum NavTree {
         .module(.dashboard),
         .module(.smartCare),
         .group(NavGroup(id: "clean", title: L("清理"), icon: "bubbles.and.sparkles.fill",
-                        modules: [.cleanup, .mailAttachments, .privacy])),
+                        modules: [.cleanup, .mailAttachments, .privacy], badgeHex: 0xB4690E)),
         .group(NavGroup(id: "space", title: L("空间整理"), icon: "square.grid.3x3.fill",
-                        modules: [.largeFiles, .duplicates, .similarImages, .spaceLens])),
+                        modules: [.largeFiles, .duplicates, .similarImages, .spaceLens], badgeHex: 0x7A45C9)),
         .group(NavGroup(id: "apps", title: L("应用管理"), icon: "square.stack.3d.up.fill",
-                        modules: [.uninstaller, .updater, .loginItems, .extensions])),
+                        modules: [.uninstaller, .updater, .loginItems, .extensions], badgeHex: 0x0D8F9C)),
         .group(NavGroup(id: "perf", title: L("性能优化"), icon: "bolt.fill",
-                        modules: [.optimize, .status])),
+                        modules: [.optimize, .status], badgeHex: 0x2C6FD8)),
         .module(.activity)
     ]
 }
@@ -156,6 +164,10 @@ final class AppState: ObservableObject {
     @Published var disk: DiskInfo = .current()
     @Published var toast: ToastMessage?
     @Published var trash: TrashService.Snapshot = .init()
+    /// 侧栏是否折叠成 64 pt 图标轨（记住上次选择）
+    @Published var sidebarCollapsed: Bool = UserDefaults.standard.bool(forKey: "sidebarCollapsed") {
+        didSet { UserDefaults.standard.set(sidebarCollapsed, forKey: "sidebarCollapsed") }
+    }
 
     /// 废纸篓监看发现的“应用已被删除、还有残留”的请求
     @Published var uninstallRequest: UninstallRequest?

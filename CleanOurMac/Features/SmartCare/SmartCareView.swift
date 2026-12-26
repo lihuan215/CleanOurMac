@@ -160,7 +160,7 @@ struct SmartCareView: View {
     }
 
     private var boardTopRow: some View {
-        HStack {
+        HStack(spacing: 10) {
             if model.hasScanned && !model.scanning {
                 Button { restartAll() } label: {
                     Label(L("重新开始"), systemImage: "arrow.counterclockwise")
@@ -171,6 +171,10 @@ struct SmartCareView: View {
             if isDone {
                 Button(L("查看记录")) { state.module = .activity }
                     .buttonStyle(GhostButtonStyle(compact: true))
+            } else if !model.scanning && !cleaning && model.selectedSize > 0 {
+                // 与底部圆形主按钮等价的清理入口，避免窗口底边被移出屏幕时无法操作
+                Button(L("清理")) { requestClean() }
+                    .buttonStyle(PrimaryButtonStyle(compact: true))
             }
         }
         .frame(height: 30)
@@ -302,7 +306,7 @@ struct SmartCareView: View {
                 } else if model.selectedSize > 0 {
                     ActionOrb(title: L("清理")) { requestClean() }
                 } else {
-                    ActionOrb(title: L("重扫")) { rerun() }
+                    ActionOrb(title: L("重新扫描")) { rerun() }
                 }
             }
             .padding(.bottom, 2)
@@ -387,7 +391,7 @@ private struct BentoResultTile: View {
             VStack(alignment: .leading, spacing: 0) {
                 Text(label)
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.88))
+                    .foregroundStyle(.white.opacity(0.96))
 
                 Spacer(minLength: 4)
 
@@ -408,7 +412,7 @@ private struct BentoResultTile: View {
                             }
                             Text(caption)
                                 .font(.system(size: 11.5, weight: .medium))
-                                .foregroundStyle(.white.opacity(0.82))
+                                .foregroundStyle(.white.opacity(0.92))
                                 .lineLimit(1)
                         }
                     }
@@ -417,7 +421,9 @@ private struct BentoResultTile: View {
                         Button(action: onToggle) {
                             Image(systemName: selected ? "checkmark.circle.fill" : "circle")
                                 .font(.system(size: 20, weight: .semibold))
-                                .foregroundStyle(.white.opacity(selected ? 1 : 0.65))
+                                .foregroundStyle(.white.opacity(selected ? 1 : 0.75))
+                                .frame(width: 24, height: 24)
+                                .contentShape(Rectangle())
                                 .shadow(color: .black.opacity(0.25), radius: 2, y: 1)
                         }
                         .buttonStyle(.plain)
@@ -426,7 +432,7 @@ private struct BentoResultTile: View {
                     Button(action: onOpen) {
                         Text(openTitle)
                             .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.92))
+                            .foregroundStyle(.white.opacity(0.96))
                             .padding(.horizontal, 10)
                             .padding(.vertical, 5)
                             .background(Capsule().fill(Color.white.opacity(hovering ? 0.28 : 0.18)))
@@ -445,7 +451,8 @@ private struct BentoResultTile: View {
         .scaleEffect(hovering ? 1.012 : 1)
         .onHover { hovering = $0 }
         .animation(.easeOut(duration: 0.16), value: hovering)
-        .accessibilityElement(children: .ignore)
+        // 用 contain 而不是 ignore：保留内嵌「选择 / 查看」按钮的 VoiceOver 可达性
+        .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(L("{0}，{1}，{2}", [String(describing: (label)), String(describing: (value)), String(describing: (caption))])))
     }
 }
@@ -474,7 +481,7 @@ private struct ScanningTile: View {
                 VStack(spacing: 8) {
                     Text(L("{0}% · 正在深度检查，可随时停止", [String(describing: (Int(min(1, max(0, progress)) * 100)))]))
                         .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.82))
+                        .foregroundStyle(.white.opacity(0.92))
                     GeometryReader { geo in
                         ZStack(alignment: .leading) {
                             Capsule().fill(Color.white.opacity(0.24))
@@ -514,7 +521,7 @@ private struct WaitingTile: View {
             VStack(alignment: .leading, spacing: 0) {
                 Text(spec.label)
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.80))
+                    .foregroundStyle(.white.opacity(0.92))
                 Spacer()
                 HStack(spacing: 5) {
                     if done && text == nil {
@@ -524,7 +531,7 @@ private struct WaitingTile: View {
                     }
                     Text(text ?? (done ? L("已检查") : L("等待中…")))
                         .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.72))
+                        .foregroundStyle(.white.opacity(0.85))
                 }
             }
             .padding(16)

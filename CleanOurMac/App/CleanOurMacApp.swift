@@ -64,6 +64,13 @@ struct AppCommands: Commands {
             }
         }
 
+        CommandGroup(after: .sidebar) {
+            Button(state.sidebarCollapsed ? L("显示边栏") : L("隐藏边栏")) {
+                state.sidebarCollapsed.toggle()
+            }
+            .keyboardShortcut("s", modifiers: [.control, .command])
+        }
+
         CommandGroup(after: .help) {
             Divider()
             Button(L("重新查看首次引导")) {
@@ -114,6 +121,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
 
+        // 统一使用深色外观（深紫玻璃 + 洋红高光是产品识别）
         Preferences.shared.applyAppearance()
         // 从脚本或调试器直接启动可执行文件时 Dock 可能拿不到 Bundle 图标，这里显式设置一次
         NSApp.applicationIconImage = AppInfo.icon
@@ -162,5 +170,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 退出时不拦截任何确认
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         .terminateNow
+    }
+
+    /// 退出主程序（⌘Q / Dock 右键退出 / 菜单退出）时一并退出菜单栏 helper
+    func applicationWillTerminate(_ notification: Notification) {
+        // 静默计划清理进程没有启动 helper，也不能把它连带杀掉
+        guard !CommandLine.arguments.contains(CleanScheduler.launchArgument) else { return }
+        MenuBarHelper.shared.stopForAppQuit()
     }
 }

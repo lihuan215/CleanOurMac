@@ -97,7 +97,7 @@ struct ExtensionsView: View {
                 }
             } else {
                 Text(L("已启用 {0} / {1} 项", [String(describing: (model.enabledCount)), String(describing: (model.items.count))]))
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 11))
                     .foregroundStyle(Theme.textFaint)
             }
 
@@ -178,7 +178,7 @@ struct ExtensionsView: View {
                 Text(title)
                     .font(.system(size: 11.5, weight: .medium))
                 Text("\(model.count(for: kind))")
-                    .font(.numeric(10, weight: .semibold))
+                    .font(.numeric(11, weight: .semibold))
                     .foregroundStyle(selected ? Theme.accent : Theme.textFaint)
             }
             .foregroundStyle(selected ? Theme.text : Theme.textDim)
@@ -202,7 +202,7 @@ struct ExtensionsView: View {
                     .foregroundStyle(Theme.text)
                 Spacer()
                 Text(L("{0} 项", [String(describing: (section.items.count))]))
-                    .font(.numeric(10, weight: .medium))
+                    .font(.numeric(11, weight: .medium))
                     .foregroundStyle(Theme.textFaint)
             }
             .padding(.horizontal, 4)
@@ -231,7 +231,7 @@ struct ExtensionsView: View {
                         .foregroundStyle(item.enabled ? Theme.text : Theme.textDim)
                         .lineLimit(1)
                     Text(item.extensionName)
-                        .font(.system(size: 10))
+                        .font(.system(size: 11))
                         .foregroundStyle(Theme.textFaint)
                         .lineLimit(1)
                     if !item.version.isEmpty {
@@ -240,13 +240,13 @@ struct ExtensionsView: View {
                 }
 
                 Text(detailPath(item))
-                    .font(.system(size: 9.5))
+                    .font(.system(size: 11))
                     .foregroundStyle(Theme.textFaint)
                     .lineLimit(1)
                     .truncationMode(.middle)
                 if let point = item.extensionPoint, !point.isEmpty {
                     Text(L("扩展点：{0}", [String(describing: (point))]))
-                        .font(.system(size: 9))
+                        .font(.system(size: 11))
                         .foregroundStyle(Theme.textFaint.opacity(0.85))
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -279,7 +279,7 @@ struct ExtensionsView: View {
                 state.reveal(URL(fileURLWithPath: item.path).deletingLastPathComponent())
             } label: {
                 Image(systemName: "arrow.up.forward.square")
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 11))
                     .foregroundStyle(Theme.textFaint)
             }
             .buttonStyle(.plain)
@@ -311,7 +311,7 @@ struct ExtensionsView: View {
                 action()
             } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 10))
+                    .font(.system(size: 11))
                     .foregroundStyle(Theme.textFaint)
             }
             .buttonStyle(.plain)
@@ -325,7 +325,7 @@ struct ExtensionsView: View {
 
     private var footnote: some View {
         Text(L("扩展开关通过系统的 pluginkit 生效，部分宿主应用需要重新启动后才会应用更改。"))
-            .font(.system(size: 10))
+            .font(.system(size: 11))
             .foregroundStyle(Theme.textFaint)
             .frame(maxWidth: .infinity, alignment: .leading)
     }

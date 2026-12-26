@@ -73,7 +73,7 @@
 "一个本地处理、不上传文件、默认把文件放进废纸篓的 macOS 清理工具。" = "A macOS cleaner that processes files locally, uploads nothing, and moves files to the Trash by default.";
 "一次体检，保持 Mac 清爽、快速、安全" = "One check keeps your Mac clean, fast, and secure";
 "一次扫描完成全面体检" = "Full check in one scan";
-"一键体检" = "Quick Check";
+"一键扫描" = "Quick Scan";
 "一键体检与快捷入口" = "Quick check and shortcuts";
 "上一步" = "Back";
 "上传" = "Upload";
@@ -90,7 +90,7 @@
 "从登录项中移除应用" = "Remove app from login items";
 "代码" = "Code";
 "会删除后台服务的配置文件并停止运行，需要时可由应用重新创建。" = "Removes background service config files and stops them. The system or app can recreate them when needed.";
-"体检中…" = "Checking…";
+"扫描中…" = "Scanning…";
 "使用电池" = "On battery";
 "例如你希望保留系统级缓存，可以在这里关掉对应规则" = "For example, keep system-level caches by turning off the matching rule here";
 "懂清理，更懂你的 Mac" = "Clean smarter, not harder";
@@ -333,6 +333,10 @@
 "旧的手机构份，删除后无法恢复" = "Old device backups; cannot be recovered once deleted";
 "早上好" = "Good morning";
 "显示" = "Show";
+"显示边栏" = "Show Sidebar";
+"隐藏边栏" = "Hide Sidebar";
+"显示边栏（⌃⌘S）" = "Show Sidebar (⌃⌘S)";
+"隐藏边栏（⌃⌘S）" = "Hide Sidebar (⌃⌘S)";
 "晚上好" = "Good evening";
 "智能扫描" = "Smart Scan";
 "智能扫描清理" = "Smart Scan cleanup";
@@ -610,8 +614,6 @@
 "重复文件" = "Duplicate Files";
 "重建 Launch Services 数据库" = "Rebuild Launch Services database";
 "重建 Spotlight 索引" = "Rebuild Spotlight index";
-"重扫" = "Rescan";
-"重新体检" = "Recheck";
 "重新分析" = "Reanalyze";
 "重新开始" = "Start Over";
 "重新扫描" = "Rescan";
@@ -798,7 +800,6 @@
 "依次更新所有可用应用：Sparkle 应用会下载到“下载”目录，App Store 应用会在商店中触发更新" = "Update all available apps in sequence: Sparkle apps are downloaded to Downloads; App Store apps are triggered in the store";
 "没有可更新的应用" = "No updates available";
 "需要辅助功能权限才能在 App Store 中自动更新" = "Accessibility permission is required to update automatically in App Store";
-"正在体检…" = "Checking…";
 "正在扫描安全规则，稍后给出健康建议" = "Scanning safe rules to prepare health suggestions";
 "磁盘空间紧张" = "Low Disk Space";
 "已用 {0}%，建议清理大文件与系统垃圾" = "{0}% used. Consider cleaning large files and system junk";

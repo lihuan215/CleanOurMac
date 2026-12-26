@@ -96,11 +96,11 @@ struct ActivityView: View {
                                         .font(.system(size: 12.5, weight: .medium))
                                         .foregroundStyle(Theme.text)
                                     Text(record.detail)
-                                        .font(.system(size: 10.5))
+                                        .font(.system(size: 11))
                                         .foregroundStyle(Theme.textFaint)
                                     if let restored = record.restoredCount, restored > 0 {
                                         Text(L("已还原 {0} 项", [String(describing: (restored))]))
-                                            .font(.system(size: 9.5))
+                                            .font(.system(size: 11))
                                             .foregroundStyle(Theme.accent.opacity(0.85))
                                     }
                                 }
@@ -123,7 +123,7 @@ struct ActivityView: View {
                                         .help(L("把移入废纸篓的条目放回原位置"))
                                     } else {
                                         Text(L("已不可还原"))
-                                            .font(.system(size: 10))
+                                            .font(.system(size: 11))
                                             .foregroundStyle(Theme.textFaint)
                                             .help(L("相关文件已不在废纸篓中"))
                                     }
@@ -134,7 +134,7 @@ struct ActivityView: View {
                                         .foregroundStyle(Theme.accent)
                                 }
                                 Text(Format.date(record.date))
-                                    .font(.system(size: 10))
+                                    .font(.system(size: 11))
                                     .foregroundStyle(Theme.textFaint)
                                     .frame(width: 110, alignment: .trailing)
                             }

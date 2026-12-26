@@ -149,6 +149,7 @@ struct CleanupView: View {
     @EnvironmentObject private var state: AppState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var prefs = Preferences.shared
+    @ObservedObject private var display = DisplayOptions.shared
     @State private var cleaning = false
     @State private var pendingConfirm: CleanConfirmRequest?
 
@@ -225,16 +226,26 @@ struct CleanupView: View {
                         .contentTransition(.numericText())
                         .animation(Motion.easeOut(0.4, reduceMotion: reduceMotion), value: model.totalJunk)
                     Text(L("可清理"))
-                        .font(.system(size: 10.5, weight: .medium))
+                        .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(Theme.textFaint)
                 }
             }
             ScanButton(
                 scanning: model.scanning,
-                primary: true,
                 start: { Task { await model.scan() } },
                 stop: { model.cancelScan() }
             )
+            // 与底部栏等价的清理入口：窗口底边被移出屏幕时仍可从头部触发
+            if model.hasScanned && !model.scanning {
+                Button {
+                    requestClean()
+                } label: {
+                    Label(cleaning ? L("清理中…") : L("开始清理"), systemImage: "sparkles")
+                }
+                .buttonStyle(PrimaryButtonStyle(compact: true))
+                .disabled(model.selectedEntries.isEmpty || cleaning)
+                .opacity(model.selectedEntries.isEmpty ? 0.45 : 1)
+            }
         }
         .padding(.horizontal, 24)
         .padding(.top, 22)
@@ -262,14 +273,14 @@ struct CleanupView: View {
                         VStack(alignment: .leading, spacing: 8) {
                             HStack(spacing: 10) {
                                 Text(L(group.group).uppercased())
-                                    .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                                    .font(.system(size: 11, weight: .bold, design: .rounded))
                                     .tracking(1.0)
                                     .foregroundStyle(Theme.textDim)
                                 LinearGradient(colors: [Theme.stroke, Theme.stroke.opacity(0.1)],
                                                startPoint: .leading, endPoint: .trailing)
                                     .frame(height: 1)
                                 Text(L("{0} 类", [String(describing: (group.rules.count))]))
-                                    .font(.system(size: 10.5, weight: .medium))
+                                    .font(.system(size: 11, weight: .medium))
                                     .foregroundStyle(Theme.textFaint)
                             }
                             .padding(.top, 6)
@@ -333,7 +344,7 @@ struct CleanupView: View {
                 .foregroundStyle(tint)
                 .contentTransition(.numericText())
             Text(label)
-                .font(.system(size: 10.5))
+                .font(.system(size: 11))
                 .foregroundStyle(Theme.textFaint)
         }
     }
@@ -364,7 +375,7 @@ struct CleanupView: View {
 
             VStack(alignment: .trailing, spacing: 1) {
                 Text(L("已选 {0} 项", [String(describing: (model.selectedEntries.count))]))
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 11))
                     .foregroundStyle(Theme.textFaint)
                 Text(Format.bytes(model.selectedSize))
                     .font(.numeric(15, weight: .bold))
@@ -384,8 +395,13 @@ struct CleanupView: View {
         }
         .padding(.horizontal, 24)
         .padding(.vertical, 14)
-        .background(.ultraThinMaterial)
-        .background(Theme.backgroundLift.opacity(0.35))
+        .background {
+            // 减弱透明度时去掉磨砂，只留实色底
+            if !display.reduceTransparency {
+                Rectangle().fill(.ultraThinMaterial)
+            }
+        }
+        .background(Theme.backgroundLift.opacity(display.reduceTransparency ? 0.9 : 0.35))
         .overlay(alignment: .top) {
             Rectangle()
                 .fill(LinearGradient(colors: [Theme.stroke.opacity(0.25), Theme.stroke],
@@ -452,7 +468,7 @@ private struct RuleRow: View {
                         Text(result.truncated
                              ? L("跳过 {0} 项无响应，其余条目未计入", [String(describing: (result.skipped))])
                              : L("跳过 {0} 项无响应或无权限", [String(describing: (result.skipped))]))
-                            .font(.system(size: 10.5))
+                            .font(.system(size: 11))
                             .foregroundStyle(Theme.warn.opacity(0.92))
                             .lineLimit(1)
                     }
@@ -466,7 +482,7 @@ private struct RuleRow: View {
 
                 Button(action: onTrack) {
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 10.5, weight: .bold))
+                        .font(.system(size: 11, weight: .bold))
                         .foregroundStyle(Theme.textDim)
                         .frame(width: 26, height: 26)
                         .background(Circle().fill(Theme.surface(hovering ? 0.12 : 0.06)))
@@ -510,7 +526,7 @@ private struct RuleRow: View {
                             Spacer()
 
                             Text(Format.date(entry.modified))
-                                .font(.system(size: 10.5))
+                                .font(.system(size: 11))
                                 .foregroundStyle(Theme.textFaint)
 
                             Text(Format.bytes(entry.size))

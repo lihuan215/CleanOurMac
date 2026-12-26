@@ -711,7 +711,7 @@ struct UninstallerView: View {
                         model.sort = mode
                     } label: {
                         Text(mode.title)
-                            .font(.system(size: 10, weight: .medium))
+                            .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(model.sort == mode ? .white : Theme.textDim)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 4)
@@ -731,7 +731,7 @@ struct UninstallerView: View {
             HStack(spacing: 8) {
                 Toggle(L("仅看 {0} 天未使用", [String(describing: (UninstallerModel.unusedCutoffDays))]), isOn: $model.unusedOnly)
                     .toggleStyle(.checkbox)
-                    .font(.system(size: 10))
+                    .font(.system(size: 11))
                     .foregroundStyle(Theme.textDim)
                 Spacer(minLength: 0)
                 Button(model.batchMode ? L("退出批量") : L("批量选择")) {
@@ -760,7 +760,7 @@ struct UninstallerView: View {
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(Theme.text)
                         Text(model.orphanScanning ? L("点击停止扫描") : L("应用已删除但数据还在"))
-                            .font(.system(size: 9.5))
+                            .font(.system(size: 11))
                             .foregroundStyle(Theme.textFaint)
                     }
                     Spacer(minLength: 4)
@@ -768,7 +768,7 @@ struct UninstallerView: View {
                         ProgressView().controlSize(.mini)
                     } else {
                         Image(systemName: "chevron.right")
-                            .font(.system(size: 9, weight: .semibold))
+                            .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(Theme.textFaint)
                     }
                 }
@@ -807,7 +807,7 @@ struct UninstallerView: View {
             if model.batchMode {
                 HStack(spacing: 8) {
                     Text(L("已选 {0} 个", [String(describing: (model.batchSelection.count))]))
-                        .font(.system(size: 10.5))
+                        .font(.system(size: 11))
                         .foregroundStyle(Theme.textFaint)
                     Spacer(minLength: 0)
                     Button(L("全选")) { model.selectAllVisibleForBatch() }
@@ -838,7 +838,7 @@ struct UninstallerView: View {
                                 .font(.display(17, weight: .bold))
                                 .foregroundStyle(Theme.text)
                             Text(app.bundleID)
-                                .font(.system(size: 10.5))
+                                .font(.system(size: 11))
                                 .foregroundStyle(Theme.textFaint)
                         }
                         Spacer(minLength: 0)
@@ -934,7 +934,7 @@ struct UninstallerView: View {
             Image(systemName: "lock.shield.fill")
                 .font(.system(size: 11))
             Text(L("未获得完全磁盘访问权限，应用的沙盒容器与共享容器残留可能无法被扫描出来"))
-                .font(.system(size: 10.5))
+                .font(.system(size: 11))
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 6)
             Button(L("去授权")) { FullDiskAccess.openSettings() }
@@ -1005,14 +1005,14 @@ struct UninstallerView: View {
             Spacer()
 
             Text(Format.bytes(entry.size))
-                .font(.numeric(10.5))
+                .font(.numeric(11))
                 .foregroundStyle(Theme.textFaint)
 
             Button {
                 state.reveal(entry.url)
             } label: {
                 Image(systemName: "arrow.up.forward.square")
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 11))
                     .foregroundStyle(Theme.textFaint)
             }
             .buttonStyle(.plain)
@@ -1040,7 +1040,7 @@ struct UninstallerView: View {
                     .lineLimit(1)
                 if let path = item.path, !path.isEmpty {
                     Text(path.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
-                        .font(.system(size: 9.5))
+                        .font(.system(size: 11))
                         .foregroundStyle(Theme.textFaint)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -1212,17 +1212,17 @@ struct UninstallerView: View {
                     .lineLimit(1)
                 if group.displayName.lowercased() != group.key.lowercased() {
                     Text(group.key)
-                        .font(.system(size: 9.5))
+                        .font(.system(size: 11))
                         .foregroundStyle(Theme.textFaint)
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
                 Text(L("{0} 项", [String(describing: (group.residues.count))]))
-                    .font(.system(size: 9.5))
+                    .font(.system(size: 11))
                     .foregroundStyle(Theme.textFaint)
                 Spacer()
                 Text(Format.bytes(group.totalSize))
-                    .font(.numeric(10.5, weight: .semibold))
+                    .font(.numeric(11, weight: .semibold))
                     .foregroundStyle(Theme.textDim)
             }
             .padding(.horizontal, 22)
@@ -1252,14 +1252,14 @@ struct UninstallerView: View {
                     Spacer()
 
                     Text(Format.bytes(residue.size))
-                        .font(.numeric(10.5))
+                        .font(.numeric(11))
                         .foregroundStyle(Theme.textFaint)
 
                     Button {
                         state.reveal(residue.url)
                     } label: {
                         Image(systemName: "arrow.up.forward.square")
-                            .font(.system(size: 10.5))
+                            .font(.system(size: 11))
                             .foregroundStyle(Theme.textFaint)
                     }
                     .buttonStyle(.plain)
@@ -1402,12 +1402,12 @@ private struct AppRow: View {
                     Text(app.isWebApp
                          ? L("v{0} · 网页应用", [String(describing: (app.version))])
                          : "v\(app.version)")
-                        .font(.system(size: 9.5))
+                        .font(.system(size: 11))
                         .foregroundStyle(Theme.textFaint)
                         .lineLimit(1)
                     if showPath {
                         Text(app.url.path.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
-                            .font(.system(size: 8.5))
+                            .font(.system(size: 11))
                             .foregroundStyle(Theme.textFaint.opacity(0.85))
                             .lineLimit(1)
                             .truncationMode(.middle)
@@ -1415,7 +1415,7 @@ private struct AppRow: View {
                 }
                 Spacer(minLength: 4)
                 Text(app.size > 0 ? Format.bytes(app.size) : "…")
-                    .font(.numeric(10.5))
+                    .font(.numeric(11))
                     .foregroundStyle(Theme.textFaint)
             }
             .padding(.horizontal, 9)

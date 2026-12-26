@@ -456,12 +456,12 @@ struct StatusView: View {
                     .foregroundStyle(Theme.textDim)
                 Spacer()
                 Text(L("每 4 秒刷新"))
-                    .font(.system(size: 9.5))
+                    .font(.system(size: 11))
                     .foregroundStyle(Theme.textFaint)
             }
             if model.topProcesses.isEmpty {
                 Text(L("暂无数据"))
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 11))
                     .foregroundStyle(Theme.textFaint)
             } else {
                 VStack(spacing: 1) {
@@ -472,15 +472,15 @@ struct StatusView: View {
                                 .foregroundStyle(Theme.text)
                                 .lineLimit(1)
                             Text("PID \(item.pid)")
-                                .font(.numeric(9.5))
+                                .font(.numeric(11))
                                 .foregroundStyle(Theme.textFaint)
                             Spacer()
                             Text(Format.bytes(item.memory))
-                                .font(.numeric(10))
+                                .font(.numeric(11))
                                 .foregroundStyle(Theme.textDim)
                                 .frame(width: 72, alignment: .trailing)
                             Text(String(format: "%.1f%%", item.cpu))
-                                .font(.numeric(10.5, weight: .semibold))
+                                .font(.numeric(11, weight: .semibold))
                                 .foregroundStyle(item.cpu > 20 ? Theme.warn : Theme.accent)
                                 .frame(width: 52, alignment: .trailing)
                         }
@@ -507,7 +507,7 @@ private struct GaugeCard: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 Image(systemName: symbol)
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 11))
                     .foregroundStyle(Theme.textFaint)
                 Text(title)
                     .font(.system(size: 11, weight: .medium))
@@ -526,7 +526,7 @@ private struct GaugeCard: View {
 
                 VStack(alignment: .leading, spacing: 6) {
                     Text(detail)
-                        .font(.system(size: 10.5))
+                        .font(.system(size: 11))
                         .foregroundStyle(Theme.textFaint)
                         .lineLimit(2)
                     if !history.isEmpty {
@@ -554,7 +554,7 @@ private struct NetworkCard: View {
                     .foregroundStyle(Theme.textDim)
                 Spacer()
                 Text(L("实时"))
-                    .font(.system(size: 9.5))
+                    .font(.system(size: 11))
                     .foregroundStyle(Theme.textFaint)
             }
             HStack(spacing: 16) {
@@ -572,9 +572,9 @@ private struct NetworkCard: View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 4) {
                 Image(systemName: symbol)
-                    .font(.system(size: 9, weight: .bold))
+                    .font(.system(size: 11, weight: .bold))
                 Text(title)
-                    .font(.system(size: 10))
+                    .font(.system(size: 11))
             }
             .foregroundStyle(Theme.textFaint)
             Text(Format.bytes(Int64(value)) + "/s")
@@ -595,13 +595,13 @@ private struct InfoTile: View {
             IconBadge(symbol: symbol, size: 30)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(.system(size: 10))
+                    .font(.system(size: 11))
                     .foregroundStyle(Theme.textFaint)
                 Text(value)
                     .font(.numeric(12.5, weight: .semibold))
                     .foregroundStyle(Theme.text)
                 Text(detail)
-                    .font(.system(size: 9.5))
+                    .font(.system(size: 11))
                     .foregroundStyle(Theme.textFaint)
             }
             Spacer(minLength: 0)

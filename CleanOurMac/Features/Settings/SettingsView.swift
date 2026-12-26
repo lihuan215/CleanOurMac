@@ -6,6 +6,8 @@ import UserNotifications
 struct SettingsView: View {
     @ObservedObject private var prefs = Preferences.shared
     @StateObject private var scheduler = CleanScheduler.shared
+    /// 观察系统「增强对比度 / 减弱透明度」，切换时刷新设置页配色
+    @StateObject private var display = DisplayOptions.shared
     @State private var tab = 0
 
     var body: some View {
@@ -107,7 +109,7 @@ private struct PermissionSettingsView: View {
                 }
                 ForEach(FullDiskAccess.protectedLocations, id: \.self) { path in
                     Text(path)
-                        .font(.system(size: 10.5, design: .monospaced))
+                        .font(.system(size: 11, design: .monospaced))
                         .foregroundStyle(Theme.textFaint)
                 }
             }
@@ -382,7 +384,7 @@ private struct ExclusionSettingsView: View {
                     }
                 }
                 Text(displayPath)
-                    .font(.system(size: 10.5, design: .monospaced))
+                    .font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(Theme.textFaint)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -395,6 +397,8 @@ private struct ExclusionSettingsView: View {
                 } label: {
                     Image(systemName: "arrow.right.circle")
                         .font(.system(size: 13))
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(Theme.textDim)
@@ -407,6 +411,8 @@ private struct ExclusionSettingsView: View {
             } label: {
                 Image(systemName: "minus.circle")
                     .font(.system(size: 13))
+                    .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .foregroundStyle(Theme.textFaint)
@@ -510,13 +516,13 @@ private struct AboutSettingsView: View {
                 .frame(maxWidth: 380)
 
             Text(L("文件均在本机处理，不会上传任何内容；只有检查应用更新时会访问对应的更新源。"))
-                .font(.system(size: 10.5))
+                .font(.system(size: 11))
                 .foregroundStyle(Theme.textFaint)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 380)
 
             Link(L("GitHub 仓库"), destination: URL(string: "https://github.com/lihuan215/CleanOurMac")!)
-                .font(.system(size: 10.5))
+                .font(.system(size: 11))
 
             HStack(spacing: 10) {
                 Button(L("重新查看首次引导")) {
@@ -535,12 +541,12 @@ private struct AboutSettingsView: View {
 
             if let exportNote {
                 Text(exportNote)
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 11))
                     .foregroundStyle(Theme.textFaint)
             }
 
             Text(L("计划任务状态：{0}", [String(describing: (scheduler.statusText))]))
-                .font(.system(size: 10.5))
+                .font(.system(size: 11))
                 .foregroundStyle(Theme.textFaint)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

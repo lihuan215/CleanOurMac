@@ -496,14 +496,14 @@ struct SpaceLensView: View {
                                         .font(.system(size: 13, weight: .semibold))
                                         .foregroundStyle(Theme.text)
                                     Text(target.detail)
-                                        .font(.system(size: 10.5))
+                                        .font(.system(size: 11))
                                         .foregroundStyle(Theme.textFaint)
                                         .lineLimit(1)
                                         .truncationMode(.middle)
                                 }
                                 Spacer(minLength: 0)
                                 Image(systemName: "chevron.right")
-                                    .font(.system(size: 10, weight: .semibold))
+                                    .font(.system(size: 11, weight: .semibold))
                                     .foregroundStyle(Theme.textFaint)
                             }
                             .padding(14)
@@ -525,14 +525,14 @@ struct SpaceLensView: View {
                 Text(model.skipNoise
                      ? L("当前已开启智能跳过：会跳过 ~/Library、隐藏目录、node_modules、DerivedData 等，可在右上角「选项」里关闭。")
                      : L("当前会扫描隐藏目录、系统库和开发缓存，可在右上角「选项」里重新开启智能跳过。"))
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 11))
                     .foregroundStyle(Theme.textFaint)
                     .fixedSize(horizontal: false, vertical: true)
 
                 if !model.recentScans.isEmpty {
                     VStack(alignment: .leading, spacing: 10) {
                         Text(L("最近扫描"))
-                            .font(.system(size: 10, weight: .bold, design: .rounded))
+                            .font(.system(size: 11, weight: .bold, design: .rounded))
                             .foregroundStyle(Theme.textFaint)
 
                         VStack(spacing: 6) {
@@ -549,7 +549,7 @@ struct SpaceLensView: View {
                                                 .font(.system(size: 12, weight: .semibold))
                                                 .foregroundStyle(Theme.text)
                                             Text(meta.rootPath.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
-                                                .font(.system(size: 10))
+                                                .font(.system(size: 11))
                                                 .foregroundStyle(Theme.textFaint)
                                                 .lineLimit(1)
                                                 .truncationMode(.middle)
@@ -560,7 +560,7 @@ struct SpaceLensView: View {
                                                 .font(.numeric(11, weight: .semibold))
                                                 .foregroundStyle(Theme.accent)
                                             Text(meta.scannedAt.formatted(date: .abbreviated, time: .shortened))
-                                                .font(.system(size: 9.5))
+                                                .font(.system(size: 11))
                                                 .foregroundStyle(Theme.textFaint)
                                         }
                                     }
@@ -595,7 +595,7 @@ struct SpaceLensView: View {
                     String(describing: (Format.bytes(state.disk.free))),
                     String(describing: (Format.bytes(state.disk.total)))
                 ]))
-                .font(.numeric(10.5))
+                .font(.numeric(11))
                 .foregroundStyle(Theme.textFaint)
             }
             MeterBar(value: state.disk.usedRatio,
@@ -603,7 +603,7 @@ struct SpaceLensView: View {
                      height: 7,
                      label: L("磁盘容量"))
             Text(L("已用 {0}%", [String(describing: (Int(state.disk.usedRatio * 100)))]))
-                .font(.system(size: 10))
+                .font(.system(size: 11))
                 .foregroundStyle(state.disk.usedRatio > 0.85 ? Theme.warn : Theme.textFaint)
         }
         .card(padding: 14, radius: 14)
@@ -631,7 +631,7 @@ struct SpaceLensView: View {
                 ForEach(Array(crumbs.enumerated()), id: \.offset) { index, url in
                     if index > 0 {
                         Image(systemName: "chevron.right")
-                            .font(.system(size: 8, weight: .semibold))
+                            .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(Theme.textFaint)
                     }
                     let isCurrent = index == crumbs.count - 1
@@ -639,7 +639,7 @@ struct SpaceLensView: View {
                         model.jump(to: url)
                     } label: {
                         Text(url.path == "/" ? "/" : url.lastPathComponent)
-                            .font(.system(size: 10.5, weight: isCurrent ? .semibold : .regular))
+                            .font(.system(size: 11, weight: isCurrent ? .semibold : .regular))
                             .foregroundStyle(isCurrent ? Theme.text : Theme.textDim)
                             .lineLimit(1)
                     }
@@ -662,7 +662,7 @@ struct SpaceLensView: View {
                         .lineLimit(1)
                     Spacer()
                 }
-                .font(.system(size: 10.5))
+                .font(.system(size: 11))
                 .foregroundStyle(Theme.warn)
                 .padding(.horizontal, 16)
                 .padding(.top, 6)
@@ -721,7 +721,7 @@ struct SpaceLensView: View {
                             .fill(category.color)
                             .frame(width: 8, height: 8)
                         Text(category.title)
-                            .font(.system(size: 10))
+                            .font(.system(size: 11))
                             .foregroundStyle(Theme.textDim)
                     }
                 }
@@ -744,11 +744,11 @@ struct SpaceLensView: View {
         let total = max(model.currentTotal, 1)
         return VStack(alignment: .leading, spacing: 7) {
             Text(L("内容构成"))
-                .font(.system(size: 10, weight: .bold, design: .rounded))
+                .font(.system(size: 11, weight: .bold, design: .rounded))
                 .foregroundStyle(Theme.textFaint)
             if entries.isEmpty {
                 Text(L("没有可统计的内容"))
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 11))
                     .foregroundStyle(Theme.textFaint)
             } else {
                 GeometryReader { geo in
@@ -770,11 +770,11 @@ struct SpaceLensView: View {
                                 .fill(item.category.color)
                                 .frame(width: 6, height: 6)
                             Text(item.category.title)
-                                .font(.system(size: 10.5))
+                                .font(.system(size: 11))
                                 .foregroundStyle(Theme.textDim)
                             Spacer()
                             Text(String(format: "%.1f%%", Double(item.size) / Double(total) * 100))
-                                .font(.numeric(9.5))
+                                .font(.numeric(11))
                                 .foregroundStyle(Theme.textFaint)
                         }
                     }
@@ -787,7 +787,7 @@ struct SpaceLensView: View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(L("当前目录"))
-                    .font(.system(size: 10, weight: .bold, design: .rounded))
+                    .font(.system(size: 11, weight: .bold, design: .rounded))
                     .foregroundStyle(Theme.textFaint)
                 Text(model.currentURL.lastPathComponent.isEmpty ? "/" : model.currentURL.lastPathComponent)
                     .font(.display(16, weight: .bold))
@@ -799,7 +799,7 @@ struct SpaceLensView: View {
                         .font(.numeric(13, weight: .semibold))
                         .foregroundStyle(Theme.accent)
                     Text(L("{0} 项", [String(describing: (model.nodes.count))]))
-                        .font(.system(size: 10.5))
+                        .font(.system(size: 11))
                         .foregroundStyle(Theme.textFaint)
                 }
             }
@@ -813,7 +813,7 @@ struct SpaceLensView: View {
                     Divider().overlay(Theme.stroke)
 
                     Text(L("占用最大的项目"))
-                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                        .font(.system(size: 11, weight: .bold, design: .rounded))
                         .foregroundStyle(Theme.textFaint)
 
                     VStack(spacing: 3) {
@@ -835,10 +835,10 @@ struct SpaceLensView: View {
                                     Spacer(minLength: 6)
                                     VStack(alignment: .trailing, spacing: 1) {
                                         Text(Format.bytes(node.size))
-                                            .font(.numeric(10.5))
+                                            .font(.numeric(11))
                                             .foregroundStyle(Theme.textDim)
                                         Text(String(format: "%.1f%%", percent))
-                                            .font(.numeric(9))
+                                            .font(.numeric(11))
                                             .foregroundStyle(Theme.textFaint)
                                     }
                                 }
@@ -869,7 +869,7 @@ struct SpaceLensView: View {
                             .foregroundStyle(Theme.text)
                             .lineLimit(1)
                         Text(node.url.path.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
-                            .font(.system(size: 9.5))
+                            .font(.system(size: 11))
                             .foregroundStyle(Theme.textFaint)
                             .lineLimit(1)
                             .truncationMode(.middle)
@@ -879,7 +879,7 @@ struct SpaceLensView: View {
                             .font(.numeric(12))
                             .foregroundStyle(Theme.accent)
                         Text(String(format: "%.1f%%", Double(node.size) / Double(max(model.currentTotal, 1)) * 100))
-                            .font(.numeric(9.5))
+                            .font(.numeric(11))
                             .foregroundStyle(Theme.textFaint)
                     }
                     HStack(spacing: 8) {
@@ -924,7 +924,7 @@ struct SpaceLensView: View {
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(Theme.text)
             Text(L("共 {0} · 按住 ⌘ 点击可继续多选", [String(describing: (Format.bytes(model.selectedSize)))]))
-                .font(.system(size: 10))
+                .font(.system(size: 11))
                 .foregroundStyle(Theme.textFaint)
             HStack(spacing: 8) {
                 Button(L("清除选择")) { model.selectedIDs = [] }

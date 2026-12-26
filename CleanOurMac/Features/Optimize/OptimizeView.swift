@@ -210,19 +210,19 @@ private struct TaskCard: View {
                     }
                 }
                 Text(task.detail)
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 11))
                     .foregroundStyle(Theme.textFaint)
                     .lineLimit(2)
 
                 if case .done(let message) = task.state {
                     Text(message)
-                        .font(.system(size: 10, design: .monospaced))
+                        .font(.system(size: 11, design: .monospaced))
                         .foregroundStyle(Theme.accent.opacity(0.85))
                         .lineLimit(2)
                         .textSelection(.enabled)
                 } else if case .failed(let message) = task.state {
                     Text(message)
-                        .font(.system(size: 10, design: .monospaced))
+                        .font(.system(size: 11, design: .monospaced))
                         .foregroundStyle(Theme.danger.opacity(0.9))
                         .lineLimit(2)
                         .textSelection(.enabled)

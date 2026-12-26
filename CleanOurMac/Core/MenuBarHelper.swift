@@ -4,7 +4,7 @@ import ServiceManagement
 
 /// 独立菜单栏进程的注册、拉起与保活（移植自 MacSai，BSD-3-Clause）。
 /// helper 内嵌在 `CleanOurMac.app/Contents/Library/LoginItems/CleanOurMacMenu.app`，
-/// 通过 `SMAppService.loginItem(identifier:)` 注册为登录项，退出主程序后仍常驻菜单栏。
+/// 通过 `SMAppService.loginItem(identifier:)` 注册为登录项，随主程序运行；主程序退出时一并退出。
 @MainActor
 final class MenuBarHelper {
     static let shared = MenuBarHelper()
@@ -31,6 +31,15 @@ final class MenuBarHelper {
         Task { @MainActor in
             try? registerIfNeeded()
             await ensureRunning(registerIfNeeded: false)
+        }
+    }
+
+    /// 主程序退出时调用：一并终止菜单栏 helper（符合 macOS 习惯：退出应用 = 退出其状态栏项）。
+    /// 先写入主动退出标记，避免下面的 termination 观察者在 helper 退出瞬间又把它拉起来。
+    func stopForAppQuit() {
+        MenuBarShared.setUserQuit(true)
+        for app in NSRunningApplication.runningApplications(withBundleIdentifier: MenuBarShared.helperBundleIdentifier) {
+            app.terminate()
         }
     }
 

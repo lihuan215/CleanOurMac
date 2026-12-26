@@ -14,6 +14,8 @@ struct RootView: View {
     @StateObject private var scheduler = CleanScheduler.shared
     @Environment(\.openSettings) private var openSettings
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// 观察系统「增强对比度 / 减弱透明度」变化并驱动整棵视图树重绘
+    @StateObject private var display = DisplayOptions.shared
 
     @State private var fdStatus: FullDiskAccess.Status = .unknown
     @State private var hideAccessBanner = false
@@ -236,6 +238,8 @@ private struct ToastBanner: View {
     let toast: ToastMessage
     let onAction: () -> Void
 
+    @ObservedObject private var display = DisplayOptions.shared
+
     var body: some View {
         HStack(spacing: 10) {
             Text(toast.text)
@@ -255,9 +259,10 @@ private struct ToastBanner: View {
         .padding(.vertical, 10)
         .background(
             Capsule().fill(.ultraThinMaterial)
+                .opacity(display.reduceTransparency ? 0 : 1)
         )
         .background(
-            Capsule().fill(Color(light: 0xFFFFFF, dark: 0x141C28).opacity(0.72))
+            Capsule().fill(Color(light: 0xFFFFFF, dark: 0x141C28).opacity(display.reduceTransparency ? 1 : 0.72))
         )
         .overlay(
             Capsule().strokeBorder(
@@ -274,15 +279,24 @@ private struct ToastBanner: View {
 // MARK: - 侧边栏
 
 /// 侧栏：带文字标签与可展开分组（默认全部展开），顶层只保留 8 个分类入口
+/// 支持折叠成 64 pt 图标轨（⌃⌘S 或头部按钮），磁盘占用卡片放在导航列表上方
 struct Sidebar: View {
     @EnvironmentObject private var state: AppState
+    @ObservedObject private var display = DisplayOptions.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// 手风琴模式：默认全部收起，最多同时展开一个分组；展开状态会记住
     @AppStorage("expandedNavGroup") private var expandedGroup: String = ""
 
+    private var collapsed: Bool { state.sidebarCollapsed }
+
     var body: some View {
         VStack(spacing: 0) {
             header
+            if !collapsed {
+                diskFooter
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 8)
+            }
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 2) {
                     ForEach(Array(NavTree.entries.enumerated()), id: \.element.id) { index, entry in
@@ -296,7 +310,7 @@ struct Sidebar: View {
                         }
                     }
                 }
-                .padding(.horizontal, 10)
+                .padding(.horizontal, collapsed ? 8 : 10)
                 .padding(.top, 4)
                 .padding(.bottom, 12)
             }
@@ -311,17 +325,9 @@ struct Sidebar: View {
                     startPoint: .top, endPoint: .bottom
                 )
             )
-            diskFooter
         }
-        .frame(width: 212)
-        // 磨砂玻璃侧栏：透出底层紫色渐变与氛围光
-        .background(
-            ZStack {
-                Rectangle().fill(.ultraThinMaterial)
-                Rectangle().fill(Theme.backgroundLift.opacity(0.22))
-            }
-            .ignoresSafeArea()
-        )
+        .frame(width: collapsed ? 64 : 212)
+        .background(sidebarBackground)
         .overlay(alignment: .trailing) {
             Rectangle().fill(Theme.stroke).frame(width: 1)
         }
@@ -337,24 +343,44 @@ struct Sidebar: View {
         }
     }
 
+    /// 磨砂玻璃侧栏：透出底层紫色渐变与氛围光；开启「减弱透明度」时改用实色
+    @ViewBuilder
+    private var sidebarBackground: some View {
+        ZStack {
+            if display.reduceTransparency {
+                Rectangle().fill(Theme.backgroundLift)
+            } else {
+                Rectangle().fill(.ultraThinMaterial)
+                Rectangle().fill(Theme.backgroundLift.opacity(0.22))
+            }
+        }
+        .ignoresSafeArea()
+    }
+
     @ViewBuilder
     private func entryView(_ entry: NavEntry) -> some View {
         switch entry {
         case .module(let module):
-            SidebarItem(module: module, isSelected: state.module == module, indent: 0) {
+            SidebarItem(module: module, isSelected: state.module == module, indent: 0, collapsed: collapsed) {
                 state.module = module
             }
         case .group(let group):
-            let isExpanded = expandedGroup == group.id
+            let isExpanded = expandedGroup == group.id && !collapsed
             VStack(alignment: .leading, spacing: 2) {
-                SidebarGroupHeader(group: group, isExpanded: isExpanded) {
-                    // 手风琴切换：展开当前分组时自动收起其他分组
-                    expandedGroup = isExpanded ? "" : group.id
+                SidebarGroupHeader(group: group, isExpanded: isExpanded, collapsed: collapsed) {
+                    if collapsed {
+                        // 折叠态点击分组：展开侧栏并直接打开该分组
+                        state.sidebarCollapsed = false
+                        expandedGroup = group.id
+                    } else {
+                        // 手风琴切换：展开当前分组时自动收起其他分组
+                        expandedGroup = isExpanded ? "" : group.id
+                    }
                 }
                 if isExpanded {
                     VStack(alignment: .leading, spacing: 2) {
                         ForEach(group.modules) { module in
-                            SidebarItem(module: module, isSelected: state.module == module, indent: 14) {
+                            SidebarItem(module: module, isSelected: state.module == module, indent: 14, collapsed: false) {
                                 state.module = module
                             }
                         }
@@ -367,27 +393,63 @@ struct Sidebar: View {
         }
     }
 
+    @ViewBuilder
     private var header: some View {
-        HStack(spacing: 10) {
-            Image(nsImage: AppInfo.icon)
-                .resizable()
-                .interpolation(.high)
-                .frame(width: 32, height: 32)
-                .shadow(color: Color(hex: 0xC13BFF).opacity(0.45), radius: 8, y: 2)
-
-            VStack(alignment: .leading, spacing: 1) {
-                Text("CleanOurMac")
-                    .font(.display(13.5, weight: .bold))
-                    .foregroundStyle(Theme.text)
-                Text(AppInfo.versionText)
-                    .font(.system(size: 9.5, weight: .medium))
-                    .foregroundStyle(Theme.textFaint)
+        if collapsed {
+            VStack(spacing: 10) {
+                Image(nsImage: AppInfo.icon)
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: 32, height: 32)
+                    .shadow(color: Color(hex: 0xC13BFF).opacity(0.45), radius: 8, y: 2)
+                collapseButton
             }
-            Spacer()
+            .frame(maxWidth: .infinity)
+            .padding(.top, 34)
+            .padding(.bottom, 12)
+        } else {
+            HStack(spacing: 8) {
+                Image(nsImage: AppInfo.icon)
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: 32, height: 32)
+                    .shadow(color: Color(hex: 0xC13BFF).opacity(0.45), radius: 8, y: 2)
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("CleanOurMac")
+                        .font(.display(13.5, weight: .bold))
+                        .foregroundStyle(Theme.text)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                    Text(AppInfo.versionText)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Theme.textFaint)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                collapseButton
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 34)
+            .padding(.bottom, 14)
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 34)
-        .padding(.bottom, 14)
+    }
+
+    private var collapseButton: some View {
+        Button {
+            withAnimation(Motion.easeInOut(0.2, reduceMotion: reduceMotion)) {
+                state.sidebarCollapsed.toggle()
+            }
+        } label: {
+            Image(systemName: "sidebar.left")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(Theme.textDim)
+                .frame(width: 22, height: 22)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(collapsed ? L("显示边栏（⌃⌘S）") : L("隐藏边栏（⌃⌘S）"))
+        .accessibilityLabel(Text(collapsed ? L("显示边栏") : L("隐藏边栏")))
     }
 
     private var diskFooter: some View {
@@ -410,19 +472,18 @@ struct Sidebar: View {
                      height: 5,
                      label: L("磁盘空间"))
             Text(L("剩余 {0} / 共 {1}", [String(describing: (Format.bytes(state.disk.free))), String(describing: (Format.bytes(state.disk.total)))]))
-                .font(.system(size: 10))
+                .font(.system(size: 11))
                 .foregroundStyle(Theme.textFaint)
         }
         .card(padding: 12, radius: 14)
-        .padding(.horizontal, 12)
-        .padding(.bottom, 14)
     }
 }
 
-/// 分组标题：可点击展开 / 收起子项
+/// 分组标题：可点击展开 / 收起子项；折叠态只显示彩色分组图标
 private struct SidebarGroupHeader: View {
     let group: NavGroup
     let isExpanded: Bool
+    var collapsed: Bool = false
     let action: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -431,27 +492,32 @@ private struct SidebarGroupHeader: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 8) {
+                // 与二级模块图标同一套徽标：深色饱和渐变底 + 白字图标
                 ZStack {
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(group.tint.opacity(0.22))
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(group.badgeGradient)
                     Image(systemName: group.icon)
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(group.tint)
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.white)
                 }
-                .frame(width: 20, height: 20)
+                .frame(width: 24, height: 24)
+                .shadow(color: group.badgeTint.opacity(0.40), radius: 4, y: 2)
 
-                Text(group.title)
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(Theme.textDim)
+                if !collapsed {
+                    Text(group.title)
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(Theme.textDim)
 
-                Spacer()
+                    Spacer()
 
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(Theme.textFaint)
-                    .rotationEffect(.degrees(isExpanded ? 0 : -90))
-                    .animation(Motion.easeInOut(0.18, reduceMotion: reduceMotion), value: isExpanded)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(Theme.textFaint)
+                        .rotationEffect(.degrees(isExpanded ? 0 : -90))
+                        .animation(Motion.easeInOut(0.18, reduceMotion: reduceMotion), value: isExpanded)
+                }
             }
+            .frame(maxWidth: collapsed ? .infinity : nil)
             .padding(.horizontal, 9)
             .padding(.vertical, 7)
             .background(
@@ -464,7 +530,7 @@ private struct SidebarGroupHeader: View {
         .onHover { hovering = $0 }
         .help(group.title)
         .accessibilityLabel(Text(group.title))
-        .accessibilityValue(Text(isExpanded ? L("已展开") : L("已收起")))
+        .accessibilityValue(Text(collapsed ? L("已收起") : (isExpanded ? L("已展开") : L("已收起"))))
         .accessibilityAddTraits(.isHeader)
     }
 }
@@ -473,6 +539,7 @@ private struct SidebarItem: View {
     let module: Module
     let isSelected: Bool
     var indent: CGFloat = 0
+    var collapsed: Bool = false
     let action: () -> Void
 
     @State private var hovering = false
@@ -480,34 +547,41 @@ private struct SidebarItem: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 9) {
+                // 模块徽标保留各自的颜色：选中时只加白色描边和投影，不换成主题色或白色
                 ZStack {
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(isSelected ? AnyShapeStyle(Color.white.opacity(0.24)) : AnyShapeStyle(module.tintGradient))
+                        .fill(module.badgeGradient)
                     Image(systemName: module.icon)
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(Color.white)
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.white)
                 }
                 .frame(width: 24, height: 24)
-                .shadow(color: isSelected ? .clear : module.tint.opacity(0.35), radius: 4, y: 2)
+                .overlay(
+                    // 选中时用深色细描边和投影把徽标从胶囊上托起来，不用白色外框
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .strokeBorder(Color.black.opacity(isSelected ? 0.30 : 0), lineWidth: 1)
+                )
+                .shadow(color: isSelected ? Color.black.opacity(0.38) : module.badgeTint.opacity(0.40),
+                        radius: isSelected ? 3 : 4, y: isSelected ? 1 : 2)
 
-                Text(module.title)
-                    .font(.system(size: 12.5, weight: isSelected ? .semibold : .regular))
-                    .foregroundStyle(isSelected ? Color.white : Theme.textDim)
-                    .lineLimit(1)
+                if !collapsed {
+                    Text(module.title)
+                        .font(.system(size: 12.5, weight: isSelected ? .semibold : .regular))
+                        .foregroundStyle(isSelected ? Color.white : Theme.textDim)
+                        .lineLimit(1)
 
-                Spacer(minLength: 0)
+                    Spacer(minLength: 0)
+                }
             }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 6.5)
-            .padding(.leading, indent)
+            .frame(maxWidth: collapsed ? .infinity : nil)
+            .padding(.horizontal, collapsed ? 0 : 9)
+            .padding(.vertical, collapsed ? 8 : 6.5)
+            .padding(.leading, collapsed ? 0 : indent)
             .background {
                 if isSelected {
+                    // 选中胶囊不再加白色描边，靠渐变本身与外发光区分
                     RoundedRectangle(cornerRadius: 11, style: .continuous)
                         .fill(Theme.accentGradient)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                .strokeBorder(Color.white.opacity(0.35), lineWidth: 1)
-                        )
                         .shadow(color: Color(hex: 0xC13BFF).opacity(0.55), radius: 10, y: 3)
                 } else if hovering {
                     RoundedRectangle(cornerRadius: 11, style: .continuous)

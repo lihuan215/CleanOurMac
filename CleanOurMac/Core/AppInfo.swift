@@ -4,18 +4,20 @@ import AppKit
 enum AppInfo {
     static var name: String { "CleanOurMac" }
 
-    /// 应用图标：从 Bundle 读取（优先系统解析好的图标，其次 AppIcon.icns）
+    /// 应用图标：优先读包内 AppIcon.icns 原始图稿。
+    /// 不用 NSWorkspace 图标作为首选：新版 macOS 会给旧式图标套一层系统玻璃底板，
+    /// 放在深色侧栏头部像一圈白框，很突兀。
     @MainActor
     static var icon: NSImage {
+        if let path = Bundle.main.path(forResource: "AppIcon", ofType: "icns"),
+           let image = NSImage(contentsOfFile: path) {
+            return image
+        }
         if !appPath.isEmpty, FileManager.default.fileExists(atPath: appPath) {
             let workspaceIcon = NSWorkspace.shared.icon(forFile: appPath)
             if workspaceIcon.size.width > 0 {
                 return workspaceIcon
             }
-        }
-        if let path = Bundle.main.path(forResource: "AppIcon", ofType: "icns"),
-           let image = NSImage(contentsOfFile: path) {
-            return image
         }
         return NSApp.applicationIconImage
     }

@@ -312,7 +312,7 @@ struct PrivacyView: View {
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(Theme.text)
                 Text(model.clipboardSummary)
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 11))
                     .foregroundStyle(Theme.textFaint)
             }
             Spacer()
@@ -339,7 +339,7 @@ struct PrivacyView: View {
                          : (model.wifiNetworks.isEmpty
                             ? L("没有找到已保存的 Wi-Fi 网络")
                             : L("共 {0} 个；移除后再次连接需要重新输入密码", [String(describing: (model.wifiNetworks.count))])))
-                        .font(.system(size: 10.5))
+                        .font(.system(size: 11))
                         .foregroundStyle(Theme.textFaint)
                 }
                 Spacer()
@@ -378,7 +378,7 @@ struct PrivacyView: View {
             HStack(spacing: 10) {
                 if let notice = model.wifiNotice {
                     Text(notice)
-                        .font(.system(size: 10.5))
+                        .font(.system(size: 11))
                         .foregroundStyle(Theme.textDim)
                         .lineLimit(2)
                 }
@@ -432,11 +432,11 @@ struct PrivacyView: View {
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(Theme.text)
                 Text(section.category.detail)
-                    .font(.system(size: 10))
+                    .font(.system(size: 11))
                     .foregroundStyle(Theme.textFaint)
                 Spacer()
                 Text(Format.bytes(section.items.reduce(0) { $0 + $1.size }))
-                    .font(.numeric(10.5, weight: .semibold))
+                    .font(.numeric(11, weight: .semibold))
                     .foregroundStyle(Theme.textDim)
             }
             .padding(.horizontal, 4)
@@ -469,7 +469,7 @@ struct PrivacyView: View {
                     .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(Theme.text)
                 Text(item.url.path.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
-                    .font(.system(size: 9.5))
+                    .font(.system(size: 11))
                     .foregroundStyle(Theme.textFaint)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -480,14 +480,14 @@ struct PrivacyView: View {
             Spacer(minLength: 8)
 
             Text(Format.bytes(item.size))
-                .font(.numeric(10.5))
+                .font(.numeric(11))
                 .foregroundStyle(Theme.textDim)
 
             Button {
                 state.reveal(item.url)
             } label: {
                 Image(systemName: "arrow.up.forward.square")
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 11))
                     .foregroundStyle(Theme.textFaint)
             }
             .buttonStyle(.plain)

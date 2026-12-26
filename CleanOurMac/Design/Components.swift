@@ -62,6 +62,10 @@ struct Banner: View {
     var action: (() -> Void)?
     var onDismiss: (() -> Void)?
 
+    @ObservedObject private var display = DisplayOptions.shared
+
+    private var reduceTransparency: Bool { display.reduceTransparency }
+
     var body: some View {
         HStack(alignment: .top, spacing: 11) {
             Image(systemName: symbol)
@@ -92,8 +96,10 @@ struct Banner: View {
                     onDismiss()
                 } label: {
                     Image(systemName: "xmark")
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(Theme.textFaint)
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .help(L("关闭提示"))
@@ -105,6 +111,7 @@ struct Banner: View {
         .background(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .fill(.ultraThinMaterial)
+                .opacity(reduceTransparency ? 0 : 1)
         )
         .background(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -164,13 +171,13 @@ struct FailureSheet: View {
                                     .foregroundStyle(Theme.text)
                                     .lineLimit(1)
                                 Text(failure.path)
-                                    .font(.system(size: 10))
+                                    .font(.system(size: 11))
                                     .foregroundStyle(Theme.textFaint)
                                     .lineLimit(1)
                                     .truncationMode(.middle)
                                 if !failure.reason.isEmpty {
                                     Text(failure.reason)
-                                        .font(.system(size: 10.5))
+                                        .font(.system(size: 11))
                                         .foregroundStyle(Theme.warn)
                                         .lineLimit(2)
                                 }
@@ -194,7 +201,7 @@ struct FailureSheet: View {
 
             HStack {
                 Text(L("被占用的文件退出相关应用后可以重试"))
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 11))
                     .foregroundStyle(Theme.textFaint)
                 Spacer()
                 Button(L("知道了")) {
@@ -306,6 +313,26 @@ struct GhostButtonStyle: ButtonStyle {
     }
 }
 
+/// 破坏性操作样式：与主强调渐变区分开，用危险色描边和文字提示不可恢复
+struct DangerButtonStyle: ButtonStyle {
+    var compact: Bool = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: compact ? 12.5 : 13.5, weight: .semibold))
+            .foregroundStyle(Theme.danger)
+            .padding(.horizontal, compact ? 12 : 18)
+            .padding(.vertical, compact ? 6 : 10)
+            .background(
+                Capsule().fill(Theme.danger.opacity(configuration.isPressed ? 0.26 : 0.14))
+            )
+            .overlay(
+                Capsule().strokeBorder(Theme.danger.opacity(configuration.isPressed ? 0.75 : 0.45), lineWidth: 1)
+            )
+            .opacity(configuration.isPressed ? 0.85 : 1)
+    }
+}
+
 // MARK: - 环形进度
 
 struct RingGauge: View {
@@ -403,7 +430,7 @@ struct Tag: View {
 
     var body: some View {
         Text(text)
-            .font(.system(size: 10.5, weight: .bold, design: .rounded))
+            .font(.system(size: 11, weight: .bold, design: .rounded))
             .foregroundStyle(color)
             .lineLimit(1)
             .fixedSize(horizontal: true, vertical: false)
@@ -618,10 +645,11 @@ struct BentoTileBackground: View {
                                startPoint: .topLeading, endPoint: .bottomTrailing)
             )
             .overlay(
+                // 高光放在右上角图标区，避免冲淡左上角标签的白字对比度
                 RoundedRectangle(cornerRadius: radius, style: .continuous)
                     .fill(
                         RadialGradient(colors: [Color.white.opacity(0.18), .clear],
-                                       center: .topLeading, startRadius: 6, endRadius: 320)
+                                       center: .topTrailing, startRadius: 6, endRadius: 320)
                     )
             )
             .overlay(
@@ -725,7 +753,8 @@ struct ActionOrb: View {
                 }
                 Circle()
                     .fill(
-                        LinearGradient(colors: [Color(hex: 0xF05AFF), Color(hex: 0x7B2BFF)],
+                        // 深洋红 → 紫罗兰：白字对比度 ≥4.9:1，亮洋红留给外发光
+                        LinearGradient(colors: [Color(hex: 0xB02FD8), Color(hex: 0x6F4BFF)],
                                        startPoint: .topLeading, endPoint: .bottomTrailing)
                     )
                     .overlay(
@@ -782,11 +811,11 @@ struct BentoFeatureTile: View {
                     HStack {
                         Text(label)
                             .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.88))
+                            .foregroundStyle(.white.opacity(0.96))
                         Spacer()
                         Image(systemName: "arrow.up.right")
                             .font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(.white.opacity(hovering ? 0.95 : 0.5))
+                            .foregroundStyle(.white.opacity(hovering ? 0.95 : 0.6))
                     }
                     Spacer(minLength: 4)
                     Text(value)
@@ -798,7 +827,7 @@ struct BentoFeatureTile: View {
                         .animation(Motion.easeOut(0.35, reduceMotion: reduceMotion), value: value)
                     Text(caption)
                         .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.82))
+                        .foregroundStyle(.white.opacity(0.92))
                         .lineLimit(1)
                         .padding(.top, 3)
                 }

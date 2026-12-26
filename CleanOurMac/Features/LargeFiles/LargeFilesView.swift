@@ -230,7 +230,7 @@ struct LargeFilesView: View {
             HStack(spacing: 10) {
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass")
-                        .font(.system(size: 10.5))
+                        .font(.system(size: 11))
                         .foregroundStyle(Theme.textFaint)
                     TextField(L("搜索文件名或路径"), text: $model.query)
                         .textFieldStyle(.plain)
@@ -248,7 +248,7 @@ struct LargeFilesView: View {
                             model.sort = mode
                         } label: {
                             Text(mode.title)
-                                .font(.system(size: 10, weight: .medium))
+                                .font(.system(size: 11, weight: .medium))
                                 .foregroundStyle(model.sort == mode ? .white : Theme.textDim)
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 4)
@@ -264,7 +264,7 @@ struct LargeFilesView: View {
 
                 Toggle(L("仅看旧文件"), isOn: $model.oldOnly)
                     .toggleStyle(.checkbox)
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 11))
                     .foregroundStyle(Theme.textDim)
                     .help(L("筛选超过 {0} 天未修改或访问的文件", [String(describing: (LargeFilesModel.oldCutoffDays))]))
 
@@ -292,7 +292,7 @@ struct LargeFilesView: View {
             model.categoryFilter = category
         } label: {
             Text("\(title) · \(model.count(of: category))")
-                .font(.system(size: 10, weight: .medium))
+                .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(active ? .white : Theme.textDim)
                 .padding(.horizontal, 9)
                 .padding(.vertical, 4)
@@ -406,7 +406,7 @@ struct LargeFilesView: View {
             Task { await model.scan() }
         } label: {
             Text("≥ \(item.title)")
-                .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                .font(.system(size: 11, weight: .medium, design: .rounded))
                 .foregroundStyle(model.threshold == item ? .white : Theme.textDim)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 4)
@@ -528,7 +528,7 @@ struct LargeFilesView: View {
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(Theme.textDim)
                 Text(L("{0} 项 · {1}", [String(describing: (section.files.count)), String(describing: (Format.bytes(section.files.reduce(0) { $0 + $1.size })))]))
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 11))
                     .foregroundStyle(Theme.textFaint)
                 Spacer()
             }
@@ -569,7 +569,7 @@ struct LargeFilesView: View {
                     .foregroundStyle(Theme.text)
                     .lineLimit(1)
                 Text(file.url.deletingLastPathComponent().path.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
-                    .font(.system(size: 9.5))
+                    .font(.system(size: 11))
                     .foregroundStyle(Theme.textFaint)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -580,7 +580,7 @@ struct LargeFilesView: View {
             Spacer(minLength: 8)
 
             Text(Format.date(file.modified))
-                .font(.system(size: 9.5))
+                .font(.system(size: 11))
                 .foregroundStyle(Theme.textFaint)
 
             Text(Format.bytes(file.size))
@@ -592,7 +592,7 @@ struct LargeFilesView: View {
                 state.reveal(file.url)
             } label: {
                 Image(systemName: "arrow.up.forward.square")
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 11))
                     .foregroundStyle(Theme.textFaint)
             }
             .buttonStyle(.plain)

@@ -536,7 +536,7 @@ struct UpdaterView: View {
                         .foregroundStyle(Theme.text)
                     if let latest = update.latestVersion {
                         Text(L("版本 {0}", [String(describing: (latest))]))
-                            .font(.numeric(10.5))
+                            .font(.numeric(11))
                             .foregroundStyle(Theme.textFaint)
                     }
                 }
@@ -573,14 +573,14 @@ struct UpdaterView: View {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
                     Text(model.total > 0 ? "\(model.done)/\(model.total)" : L("正在读取应用…"))
-                        .font(.numeric(10.5))
+                        .font(.numeric(11))
                         .foregroundStyle(Theme.textFaint)
                 }
             } else if model.batchActive {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
                     Text("\(model.batchDone)/\(model.batchTotal) · \(model.batchProgress)")
-                        .font(.system(size: 10.5))
+                        .font(.system(size: 11))
                         .foregroundStyle(Theme.textDim)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -656,7 +656,7 @@ struct UpdaterView: View {
             Spacer()
             if let last = model.lastCheck {
                 Text(L("上次检查 {0}", [String(describing: (timeText(last)))]))
-                    .font(.system(size: 10))
+                    .font(.system(size: 11))
                     .foregroundStyle(Theme.textFaint)
             }
         }
@@ -671,7 +671,7 @@ struct UpdaterView: View {
                 Text(filter.title)
                     .font(.system(size: 11.5, weight: .medium))
                 Text("\(model.count(for: filter))")
-                    .font(.numeric(10, weight: .semibold))
+                    .font(.numeric(11, weight: .semibold))
                     .foregroundStyle(selected ? Theme.accent : Theme.textFaint)
             }
             .foregroundStyle(selected ? Theme.text : Theme.textDim)
@@ -711,21 +711,21 @@ struct UpdaterView: View {
 
                 HStack(spacing: 7) {
                     Text(L("当前 {0}", [String(describing: (update.app.version))]))
-                        .font(.numeric(9.5))
+                        .font(.numeric(11))
                         .foregroundStyle(Theme.textFaint)
                     if let latest = update.latestVersion {
                         Text("→ \(latest)")
-                            .font(.numeric(9.5, weight: .semibold))
+                            .font(.numeric(11, weight: .semibold))
                             .foregroundStyle(Theme.accent)
                     }
                     if let size = update.downloadSize {
                         Text(Format.bytes(size))
-                            .font(.numeric(9.5))
+                            .font(.numeric(11))
                             .foregroundStyle(Theme.textFaint)
                     }
                     if let note = update.note {
                         Text(note)
-                            .font(.system(size: 9.5))
+                            .font(.system(size: 11))
                             .foregroundStyle(Theme.textFaint)
                             .lineLimit(1)
                     }
@@ -735,7 +735,7 @@ struct UpdaterView: View {
                 }
                 if let notes = update.releaseNotes, !notes.isEmpty {
                     Text(notes)
-                        .font(.system(size: 9.5))
+                        .font(.system(size: 11))
                         .foregroundStyle(Theme.textDim)
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -775,7 +775,7 @@ struct UpdaterView: View {
                     HStack(spacing: 6) {
                         ProgressView().controlSize(.mini)
                         Text(update.storeName != nil ? L("启动中…") : L("下载中…"))
-                            .font(.system(size: 10.5))
+                            .font(.system(size: 11))
                             .foregroundStyle(Theme.textFaint)
                     }
                 } else {
@@ -801,7 +801,7 @@ struct UpdaterView: View {
         case .starting, .waiting:
             HStack(spacing: 8) {
                 Text(progressLabel(progress))
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 11))
                     .foregroundStyle(Theme.textFaint)
                 ProgressView().controlSize(.mini)
             }
@@ -809,7 +809,7 @@ struct UpdaterView: View {
         case .downloading:
             HStack(spacing: 8) {
                 Text(progressLabel(progress))
-                    .font(.system(size: 9.5))
+                    .font(.system(size: 11))
                     .foregroundStyle(Theme.textDim)
                     .lineLimit(1)
                     .frame(width: 128, alignment: .trailing)
@@ -882,7 +882,7 @@ struct UpdaterView: View {
 
     private var footnote: some View {
         Text(L("只检查 App Store 与 Sparkle 分发的应用；从官网或其他渠道安装的应用会显示为无法检查，可在应用内手动更新。"))
-            .font(.system(size: 10))
+            .font(.system(size: 11))
             .foregroundStyle(Theme.textFaint)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -932,7 +932,7 @@ private struct UpdateRing: View {
                 .rotationEffect(.degrees(-90))
                 .animation(.easeInOut(duration: 0.4), value: fraction)
             Image(systemName: "pause.fill")
-                .font(.system(size: 8, weight: .bold))
+                .font(.system(size: 11, weight: .bold))
                 .foregroundStyle(Theme.accent)
         }
         .frame(width: 26, height: 26)

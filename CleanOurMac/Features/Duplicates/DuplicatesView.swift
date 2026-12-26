@@ -311,7 +311,7 @@ struct DuplicatesView: View {
                 MeterBar(value: model.progress, height: 5)
                     .frame(width: 260)
                 Text(L("文件较多时需要读完整个文件才能确认内容一致"))
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 11))
                     .foregroundStyle(Theme.textFaint)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -367,7 +367,7 @@ struct DuplicatesView: View {
                     model.toggleExpanded(group)
                 } label: {
                     Image(systemName: model.expanded.contains(group.id) ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(Theme.textFaint)
                         .frame(width: 14)
                 }
@@ -392,7 +392,7 @@ struct DuplicatesView: View {
                         .foregroundStyle(Theme.text)
                         .lineLimit(1)
                     Text(L("{0} 份相同文件 · 每份 {1}", [String(describing: (group.files.count)), String(describing: (Format.bytes(group.size)))]))
-                        .font(.system(size: 10))
+                        .font(.system(size: 11))
                         .foregroundStyle(Theme.textFaint)
                 }
                 .contentShape(Rectangle())
@@ -440,7 +440,7 @@ struct DuplicatesView: View {
             .disabled(isKeeper)
 
             Text(file.url.path.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
-                .font(.system(size: 10.5))
+                .font(.system(size: 11))
                 .foregroundStyle(Theme.textDim)
                 .lineLimit(1)
                 .truncationMode(.middle)
@@ -452,11 +452,11 @@ struct DuplicatesView: View {
             Spacer(minLength: 6)
 
             Text(Format.date(file.modified))
-                .font(.system(size: 9.5))
+                .font(.system(size: 11))
                 .foregroundStyle(Theme.textFaint)
 
             Text(Format.bytes(file.size))
-                .font(.numeric(10.5))
+                .font(.numeric(11))
                 .foregroundStyle(Theme.textFaint)
                 .frame(width: 70, alignment: .trailing)
 
@@ -464,7 +464,7 @@ struct DuplicatesView: View {
                 state.reveal(file.url)
             } label: {
                 Image(systemName: "arrow.up.forward.square")
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 11))
                     .foregroundStyle(Theme.textFaint)
             }
             .buttonStyle(.plain)

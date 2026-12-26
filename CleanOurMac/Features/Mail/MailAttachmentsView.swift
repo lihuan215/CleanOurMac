@@ -276,13 +276,13 @@ struct MailAttachmentsView: View {
                                     Text(section.year == 0
                                          ? L("未知日期")
                                          : L("{0} 年", [String(describing: (section.year))]))
-                                        .font(.system(size: 10.5, weight: .semibold))
+                                        .font(.system(size: 11, weight: .semibold))
                                         .foregroundStyle(Theme.textDim)
                                     Text(L("{0} 项 · {1}", [
                                         String(describing: (section.files.count)),
                                         String(describing: (Format.bytes(section.files.reduce(0) { $0 + $1.size })))
                                     ]))
-                                        .font(.system(size: 9.5))
+                                        .font(.system(size: 11))
                                         .foregroundStyle(Theme.textFaint)
                                     Spacer()
                                 }
@@ -330,7 +330,7 @@ struct MailAttachmentsView: View {
         } label: {
             VStack(alignment: .leading, spacing: 2) {
                 Text("\(title) · \(Format.count(count))")
-                    .font(.system(size: 10.5, weight: .medium))
+                    .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(active ? .white : Theme.textDim)
                 Text(Format.bytes(size))
                     .font(.numeric(11.5, weight: .semibold))
@@ -374,7 +374,7 @@ struct MailAttachmentsView: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Text(file.url.deletingLastPathComponent().path.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
-                    .font(.system(size: 9.5))
+                    .font(.system(size: 11))
                     .foregroundStyle(Theme.textFaint)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -385,11 +385,11 @@ struct MailAttachmentsView: View {
             Spacer(minLength: 8)
 
             Text(Format.date(file.modified))
-                .font(.system(size: 9.5))
+                .font(.system(size: 11))
                 .foregroundStyle(Theme.textFaint)
 
             Text(Format.bytes(file.size))
-                .font(.numeric(10.5, weight: .semibold))
+                .font(.numeric(11, weight: .semibold))
                 .foregroundStyle(Theme.textDim)
                 .frame(width: 70, alignment: .trailing)
 
@@ -397,7 +397,7 @@ struct MailAttachmentsView: View {
                 state.reveal(file.url)
             } label: {
                 Image(systemName: "arrow.up.forward.square")
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 11))
                     .foregroundStyle(Theme.textFaint)
             }
             .buttonStyle(.plain)

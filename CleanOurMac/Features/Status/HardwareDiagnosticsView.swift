@@ -33,7 +33,7 @@ struct HardwareDiagnosticsView: View {
                         .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(Theme.textDim)
                     Text(L("原生读取磁盘健康、温度传感器与可回收内存，不依赖外部工具"))
-                        .font(.system(size: 9.5))
+                        .font(.system(size: 11))
                         .foregroundStyle(Theme.textFaint)
                 }
                 Spacer()
@@ -63,7 +63,7 @@ struct HardwareDiagnosticsView: View {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
                     Text(L("磁盘健康"))
-                        .font(.system(size: 10.5, weight: .medium))
+                        .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(Theme.textFaint)
                     statusBadge(disk.status.title, tone: tone(for: disk.status))
                     Spacer()
@@ -84,21 +84,21 @@ struct HardwareDiagnosticsView: View {
                     String(describing: disk.powerOnHours),
                     String(describing: disk.mediaErrors)
                 ]))
-                    .font(.system(size: 9.5))
+                    .font(.system(size: 11))
                     .foregroundStyle(Theme.textFaint)
                     .lineLimit(1)
             }
         } else if model.loading {
             Text(L("正在读取硬件信息…"))
-                .font(.system(size: 10.5))
+                .font(.system(size: 11))
                 .foregroundStyle(Theme.textFaint)
         } else {
             VStack(alignment: .leading, spacing: 4) {
                 Text(L("磁盘健康"))
-                    .font(.system(size: 10.5, weight: .medium))
+                    .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(Theme.textFaint)
                 Text(L("当前启动磁盘不提供 NVMe SMART 数据（仅 Apple 内置 NVMe SSD 支持）"))
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 11))
                     .foregroundStyle(Theme.textFaint)
             }
         }
@@ -109,7 +109,7 @@ struct HardwareDiagnosticsView: View {
         HStack(alignment: .top, spacing: 16) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(L("CPU 温度"))
-                    .font(.system(size: 10.5, weight: .medium))
+                    .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(Theme.textFaint)
                 if let cpu = model.snapshot?.cpuTemperature {
                     Text(String(format: "%.1f°C / 最高 %.1f°C", cpu.average, cpu.hottest))
@@ -119,14 +119,14 @@ struct HardwareDiagnosticsView: View {
                         String(describing: cpu.sensorCount),
                         String(describing: model.snapshot?.thermalPressure.title ?? L("未知"))
                     ]))
-                        .font(.system(size: 9.5))
+                        .font(.system(size: 11))
                         .foregroundStyle(Theme.textFaint)
                 } else {
                     Text(L("不可用"))
                         .font(.numeric(12, weight: .semibold))
                         .foregroundStyle(Theme.textFaint)
                     Text(L("未找到 HID 温度传感器"))
-                        .font(.system(size: 9.5))
+                        .font(.system(size: 11))
                         .foregroundStyle(Theme.textFaint)
                 }
             }
@@ -134,21 +134,21 @@ struct HardwareDiagnosticsView: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(L("电池温度"))
-                    .font(.system(size: 10.5, weight: .medium))
+                    .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(Theme.textFaint)
                 if let battery = model.snapshot?.batteryTemperature {
                     Text(String(format: "%.1f°C", battery))
                         .font(.numeric(12, weight: .semibold))
                         .foregroundStyle(Theme.text)
                     Text(L("来自电池管理数据"))
-                        .font(.system(size: 9.5))
+                        .font(.system(size: 11))
                         .foregroundStyle(Theme.textFaint)
                 } else {
                     Text(L("不可用"))
                         .font(.numeric(12, weight: .semibold))
                         .foregroundStyle(Theme.textFaint)
                     Text(L("台式机或未检测到电池"))
-                        .font(.system(size: 9.5))
+                        .font(.system(size: 11))
                         .foregroundStyle(Theme.textFaint)
                 }
             }
@@ -161,10 +161,10 @@ struct HardwareDiagnosticsView: View {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(L("可回收内存"))
-                        .font(.system(size: 10.5, weight: .medium))
+                        .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(Theme.textFaint)
                     Text(L("请求内核丢弃可回收内存，不需要管理员权限"))
-                        .font(.system(size: 9.5))
+                        .font(.system(size: 11))
                         .foregroundStyle(Theme.textFaint)
                 }
                 Spacer(minLength: 8)
@@ -177,7 +177,7 @@ struct HardwareDiagnosticsView: View {
             }
             if let outcome = model.purgeOutcome {
                 Text(outcome.message)
-                    .font(.system(size: 9.5))
+                    .font(.system(size: 11))
                     .foregroundStyle(outcome.success ? Theme.accent : Theme.warn)
             }
         }
@@ -186,10 +186,10 @@ struct HardwareDiagnosticsView: View {
     private func miniMetric(title: String, value: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title)
-                .font(.system(size: 9))
+                .font(.system(size: 11))
                 .foregroundStyle(Theme.textFaint)
             Text(value)
-                .font(.numeric(10.5, weight: .medium))
+                .font(.numeric(11, weight: .medium))
                 .foregroundStyle(Theme.textDim)
                 .lineLimit(1)
         }
@@ -197,7 +197,7 @@ struct HardwareDiagnosticsView: View {
 
     private func statusBadge(_ title: String, tone: Color) -> some View {
         Text(title)
-            .font(.system(size: 9, weight: .semibold))
+            .font(.system(size: 11, weight: .semibold))
             .foregroundStyle(tone)
             .padding(.horizontal, 6)
             .padding(.vertical, 2)

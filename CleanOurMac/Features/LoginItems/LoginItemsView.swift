@@ -418,7 +418,7 @@ struct LoginItemsView: View {
             Spacer()
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass")
-                    .font(.system(size: 10))
+                    .font(.system(size: 11))
                     .foregroundStyle(Theme.textFaint)
                 TextField(L("搜索登录项"), text: $model.query)
                     .textFieldStyle(.plain)
@@ -430,7 +430,7 @@ struct LoginItemsView: View {
             .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.surface(0.05)))
             .frame(width: 160)
             Text(L("已启用 {0} / {1} 项", [String(describing: (model.enabledCount)), String(describing: (model.items.count))]))
-                .font(.system(size: 10))
+                .font(.system(size: 11))
                 .foregroundStyle(Theme.textFaint)
         }
     }
@@ -444,7 +444,7 @@ struct LoginItemsView: View {
                 Text(filter.title)
                     .font(.system(size: 11.5, weight: .medium))
                 Text("\(model.count(for: filter))")
-                    .font(.numeric(10, weight: .semibold))
+                    .font(.numeric(11, weight: .semibold))
                     .foregroundStyle(selected ? Theme.accent : Theme.textFaint)
             }
             .foregroundStyle(selected ? Theme.text : Theme.textDim)
@@ -468,7 +468,7 @@ struct LoginItemsView: View {
                     .foregroundStyle(Theme.text)
                 Spacer()
                 Text(L("{0} 项", [String(describing: (model.backups.count))]))
-                    .font(.numeric(10, weight: .medium))
+                    .font(.numeric(11, weight: .medium))
                     .foregroundStyle(Theme.textFaint)
             }
             .padding(.horizontal, 4)
@@ -484,14 +484,14 @@ struct LoginItemsView: View {
                                 .foregroundStyle(Theme.text)
                                 .lineLimit(1)
                             Text(backup.originalPath.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
-                                .font(.system(size: 9.5))
+                                .font(.system(size: 11))
                                 .foregroundStyle(Theme.textFaint)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                         }
                         Spacer(minLength: 6)
                         Text(Format.date(backup.date))
-                            .font(.system(size: 9.5))
+                            .font(.system(size: 11))
                             .foregroundStyle(Theme.textFaint)
                         Button(L("恢复")) {
                             Task { await model.restoreBackup(backup) }
@@ -509,7 +509,7 @@ struct LoginItemsView: View {
             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.stroke, lineWidth: 1))
 
             Text(L("移除需要管理员权限的系统后台服务前，会在应用支持目录保留一份 plist 备份，可在此恢复。"))
-                .font(.system(size: 10))
+                .font(.system(size: 11))
                 .foregroundStyle(Theme.textFaint)
                 .padding(.horizontal, 4)
         }
@@ -541,7 +541,7 @@ struct LoginItemsView: View {
 
             if model.btmItems.isEmpty {
                 Text(L("读取系统「登录项与扩展」后台项需要管理员授权，macOS 会弹出授权框；授权后仅在本页只读展示。"))
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 11))
                     .foregroundStyle(Theme.textFaint)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 10)
@@ -562,7 +562,7 @@ struct LoginItemsView: View {
                                     .foregroundStyle(item.enabled ? Theme.text : Theme.textDim)
                                     .lineLimit(1)
                                 Text(item.path ?? "")
-                                    .font(.system(size: 9.5))
+                                    .font(.system(size: 11))
                                     .foregroundStyle(Theme.textFaint)
                                     .lineLimit(1)
                                     .truncationMode(.middle)
@@ -584,7 +584,7 @@ struct LoginItemsView: View {
                 .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.stroke, lineWidth: 1))
 
                 Text(L("这些项目由 macOS 后台任务管理（BTM）统一维护，此处只读展示，请到系统设置中开启或关闭。"))
-                    .font(.system(size: 10))
+                    .font(.system(size: 11))
                     .foregroundStyle(Theme.textFaint)
                     .padding(.horizontal, 4)
             }
@@ -607,11 +607,11 @@ struct LoginItemsView: View {
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(Theme.text)
                 Text(section.kind.detail)
-                    .font(.system(size: 10))
+                    .font(.system(size: 11))
                     .foregroundStyle(Theme.textFaint)
                 Spacer()
                 Text(L("{0} 项", [String(describing: (section.items.count))]))
-                    .font(.numeric(10, weight: .medium))
+                    .font(.numeric(11, weight: .medium))
                     .foregroundStyle(Theme.textFaint)
             }
             .padding(.horizontal, 4)
@@ -645,7 +645,7 @@ struct LoginItemsView: View {
                         .lineLimit(1)
                     if let appName = item.appName, appName != item.name {
                         Text(item.name)
-                            .font(.system(size: 10.5))
+                            .font(.system(size: 11))
                             .foregroundStyle(Theme.textFaint)
                             .lineLimit(1)
                     }
@@ -672,7 +672,7 @@ struct LoginItemsView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
 
                 Text(detailPath(item))
-                    .font(.system(size: 9.5))
+                    .font(.system(size: 11))
                     .foregroundStyle(Theme.textFaint)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -686,7 +686,7 @@ struct LoginItemsView: View {
 
             if item.kind == .loginApp {
                 Text(item.hidden ? L("隐藏启动") : L("随系统启动"))
-                    .font(.system(size: 10))
+                    .font(.system(size: 11))
                     .foregroundStyle(Theme.textFaint)
             } else {
                 Toggle("", isOn: Binding(
@@ -714,7 +714,7 @@ struct LoginItemsView: View {
                 }
             } label: {
                 Image(systemName: "trash")
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 11))
                     .foregroundStyle(Theme.textFaint)
             }
             .buttonStyle(.plain)
@@ -751,7 +751,7 @@ struct LoginItemsView: View {
                     action()
                 } label: {
                     Image(systemName: "xmark")
-                        .font(.system(size: 10))
+                        .font(.system(size: 11))
                         .foregroundStyle(Theme.textFaint)
                 }
                 .buttonStyle(.plain)

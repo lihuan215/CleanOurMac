@@ -77,7 +77,7 @@ final class Preferences: ObservableObject {
         lastScheduledRun = defaults.object(forKey: Keys.lastScheduledRun) as? Date
     }
 
-    /// 应用统一使用深色皮肤
+    /// 应用统一使用深色皮肤：深紫玻璃 + 洋红高光是产品识别，浅色配色仍保留在 Theme 中备用
     func applyAppearance() {
         NSApp.appearance = NSAppearance(named: .darkAqua)
     }

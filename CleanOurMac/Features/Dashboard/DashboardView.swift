@@ -53,7 +53,8 @@ struct DashboardView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            // 间距收紧到 14：默认窗口下两排磁贴完整露出，「最近活动」露头提示可滚动
+            VStack(alignment: .leading, spacing: 14) {
                 header
                 healthSummary
                 trashSummary
@@ -81,7 +82,7 @@ struct DashboardView: View {
         let symbol: String
         let gradient: LinearGradient
         if model.scanning {
-            title = L("正在体检…")
+            title = L("正在扫描…")
             if let progress = model.progress {
                 detail = L("正在扫描 {0}（{1}/{2}）", [
                     L(progress.currentRule),
@@ -121,7 +122,7 @@ struct DashboardView: View {
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(Theme.text)
                 Text(detail)
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 11))
                     .foregroundStyle(Theme.textFaint)
             }
             Spacer()
@@ -131,14 +132,14 @@ struct DashboardView: View {
             }
             VStack(alignment: .trailing, spacing: 2) {
                 Text(L("磁盘已用 {0}%", [String(describing: (Int(ratio * 100)))]))
-                    .font(.numeric(10.5, weight: .semibold))
+                    .font(.numeric(11, weight: .semibold))
                     .foregroundStyle(ratio > 0.85 ? Theme.warn : Theme.accent)
                 Text(L("可清理 {0}", [String(describing: (Format.bytes(junk)))]))
-                    .font(.system(size: 9.5))
+                    .font(.system(size: 11))
                     .foregroundStyle(Theme.textFaint)
             }
         }
-        .card(padding: 12, radius: 14)
+        .card(padding: 10, radius: 14)
     }
 
     // MARK: - 废纸篓
@@ -155,14 +156,14 @@ struct DashboardView: View {
                             .font(.system(size: 12.5, weight: .semibold))
                             .foregroundStyle(Theme.text)
                         Text(L("约 {0}，清空后才会真正释放磁盘空间", [String(describing: (Format.bytes(state.trash.size)))]))
-                            .font(.system(size: 10.5))
+                            .font(.system(size: 11))
                             .foregroundStyle(Theme.textFaint)
                     } else {
                         Text(L("废纸篓"))
                             .font(.system(size: 12.5, weight: .semibold))
                             .foregroundStyle(Theme.text)
                         Text(L("需要完全磁盘访问权限才能查看和清空废纸篓"))
-                            .font(.system(size: 10.5))
+                            .font(.system(size: 11))
                             .foregroundStyle(Theme.textFaint)
                     }
                 }
@@ -175,7 +176,7 @@ struct DashboardView: View {
                     Button(L("清空废纸篓")) {
                         state.requestEmptyTrash()
                     }
-                    .buttonStyle(PrimaryButtonStyle(compact: true))
+                    .buttonStyle(DangerButtonStyle(compact: true))
                 } else {
                     Button(L("去授权")) {
                         FullDiskAccess.openSettings()
@@ -183,7 +184,7 @@ struct DashboardView: View {
                     .buttonStyle(PrimaryButtonStyle(compact: true))
                 }
             }
-            .card(padding: 12, radius: 14)
+            .card(padding: 10, radius: 14)
         }
     }
 
@@ -202,7 +203,7 @@ struct DashboardView: View {
             Spacer()
             ScanButton(
                 scanning: model.scanning,
-                title: L("重新体检"),
+                title: L("重新扫描"),
                 start: { Task { await model.quickScan() } },
                 stop: { model.cancelScan() }
             )
@@ -229,7 +230,7 @@ struct DashboardView: View {
                 HStack(spacing: spacing) {
                     BentoFeatureTile(
                         label: L("智能扫描"),
-                        value: model.scanning && model.junk == 0 ? L("体检中…") : L("一键体检"),
+                        value: model.scanning && model.junk == 0 ? L("扫描中…") : L("一键扫描"),
                         caption: L("系统垃圾 · 隐私痕迹 · 大文件 · 重复文件"),
                         symbol: "wand.and.stars",
                         colors: TilePalette.violet,
@@ -237,7 +238,7 @@ struct DashboardView: View {
                     ) {
                         state.module = .smartCare
                     }
-                    .frame(width: row1[0], height: 212)
+                    .frame(width: row1[0], height: 196)
 
                     BentoFeatureTile(
                         label: L("磁盘空间"),
@@ -249,7 +250,7 @@ struct DashboardView: View {
                     ) {
                         state.module = .spaceLens
                     }
-                    .frame(width: row1[1], height: 212)
+                    .frame(width: row1[1], height: 196)
                 }
 
                 HStack(spacing: spacing) {
@@ -263,7 +264,7 @@ struct DashboardView: View {
                     ) {
                         state.module = .cleanup
                     }
-                    .frame(width: row2[0], height: 186)
+                    .frame(width: row2[0], height: 168)
 
                     BentoFeatureTile(
                         label: L("应用卸载"),
@@ -275,7 +276,7 @@ struct DashboardView: View {
                     ) {
                         state.module = .uninstaller
                     }
-                    .frame(width: row2[1], height: 186)
+                    .frame(width: row2[1], height: 168)
 
                     BentoFeatureTile(
                         label: L("重复文件"),
@@ -287,11 +288,11 @@ struct DashboardView: View {
                     ) {
                         state.module = .duplicates
                     }
-                    .frame(width: row2[2], height: 186)
+                    .frame(width: row2[2], height: 168)
                 }
             }
         }
-        .frame(height: 212 + 186 + spacing)
+        .frame(height: 196 + 168 + spacing)
     }
 
     private func split(total: CGFloat, weights: [CGFloat]) -> [CGFloat] {
@@ -343,7 +344,7 @@ struct DashboardView: View {
                                     .foregroundStyle(Theme.accent)
                             }
                             Text(Format.date(record.date))
-                                .font(.system(size: 10.5))
+                                .font(.system(size: 11))
                                 .foregroundStyle(Theme.textFaint)
                                 .frame(width: 96, alignment: .trailing)
                         }
